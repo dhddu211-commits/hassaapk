@@ -1,0 +1,26 @@
+<resources>
+    <string name="hassa_brand_name">HASSA</string>
+    <string name="hassa_brand_en">HASSA</string>
+    <string name="hassa_tagline">HASSA.. Your order at your door!</string>
+    <string name="hassa_region_subtitle">Nineveh Governorate – Iraq</string>
+    <string name="sign_in_with_google">Sign in with Google</string>
+    <string name="sign_out">Sign out</string>
+    <string name="retry">Retry</string>
+    <string name="offline_banner">Offline — showing cached data</string>
+    <string name="currency_iqd">IQD</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_categories">Categories</string>
+    <string name="nav_custom_request">Custom</string>
+    <string name="nav_orders">Orders</string>
+    <string name="nav_account">Account</string>
+    <string name="nav_dispatch">Dispatch</string>
+    <string name="nav_earnings">Earnings</string>
+    <string name="nav_vehicle">Vehicle</string>
+    <string name="nav_products">Products</string>
+    <string name="nav_offers">Offers</string>
+    <string name="nav_finance">Finance</string>
+    <string name="nav_dashboard">Dashboard</string>
+    <string name="nav_operations">Operations</string>
+    <string name="nav_staff">Staff</string>
+    <string name="nav_system">System</string>
+</resources>

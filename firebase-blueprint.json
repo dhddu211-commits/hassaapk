@@ -1,0 +1,366 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Authenticated HASSA user profile.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "phone": { "type": "string" },
+        "email": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "defaultZoneId": { "type": "string" },
+        "preferredLanguage": { "type": "string", "enum": ["ar", "en"] },
+        "role": { "type": "string", "enum": ["CUSTOMER", "CAPTAIN", "MERCHANT"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "UserAddress": {
+      "title": "UserAddress",
+      "description": "Saved Nineveh delivery address for a customer.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "label": { "type": "string" },
+        "zoneId": { "type": "string" },
+        "areaName": { "type": "string" },
+        "streetDetails": { "type": "string" },
+        "landmark": { "type": "string" },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "defaultAddress": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "label", "zoneId", "areaName", "createdAt", "updatedAt"]
+    },
+    "AdminMember": {
+      "title": "AdminMember",
+      "description": "RBAC administrative or staff account managed by Super Admin.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "role": {
+          "type": "string",
+          "enum": [
+            "SUPER_ADMIN",
+            "ADMIN",
+            "OPERATIONS_MANAGER",
+            "FINANCE_MANAGER",
+            "MERCHANT_MANAGER",
+            "CAPTAIN_MANAGER",
+            "SUPPORT_AGENT",
+            "AREA_MANAGER",
+            "AUDITOR"
+          ]
+        },
+        "allowedZones": { "type": "array" },
+        "permissions": { "type": "array" },
+        "active": { "type": "boolean" },
+        "mfaVerified": { "type": "boolean" },
+        "createdByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "active", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "ZoneConfig": {
+      "title": "ZoneConfig",
+      "description": "Geographic service zone and delivery pricing in Nineveh Governorate.",
+      "type": "object",
+      "properties": {
+        "nameAr": { "type": "string" },
+        "nameEn": { "type": "string" },
+        "deliveryFeeIqd": { "type": "integer" },
+        "perKmFeeIqd": { "type": "integer" },
+        "launchZone": { "type": "boolean" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["nameAr", "nameEn", "deliveryFeeIqd", "active", "createdAt", "updatedAt"]
+    },
+    "MerchantStore": {
+      "title": "MerchantStore",
+      "description": "Partner store or restaurant registered on HASSA.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "ownerName": { "type": "string" },
+        "storeName": { "type": "string" },
+        "categoryId": { "type": "string" },
+        "zoneId": { "type": "string" },
+        "address": { "type": "string" },
+        "phone": { "type": "string" },
+        "description": { "type": "string" },
+        "workingHours": { "type": "string" },
+        "openNow": { "type": "boolean" },
+        "approvalStatus": { "type": "string", "enum": ["PENDING", "APPROVED", "SUSPENDED", "REJECTED"] },
+        "ratingAvg": { "type": "number" },
+        "ratingCount": { "type": "integer" },
+        "commissionPercent": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "ownerName", "storeName", "categoryId", "zoneId", "address", "phone", "openNow", "approvalStatus", "createdAt", "updatedAt"]
+    },
+    "ProductItem": {
+      "title": "ProductItem",
+      "description": "Merchant catalog product item with denormalized ownerUid.",
+      "type": "object",
+      "properties": {
+        "merchantId": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "priceIqd": { "type": "integer" },
+        "categoryId": { "type": "string" },
+        "optionsSummary": { "type": "string" },
+        "stockQty": { "type": "integer" },
+        "available": { "type": "boolean" },
+        "featured": { "type": "boolean" },
+        "discountPercent": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["merchantId", "ownerUid", "name", "priceIqd", "categoryId", "stockQty", "available", "createdAt", "updatedAt"]
+    },
+    "CaptainProfile": {
+      "title": "CaptainProfile",
+      "description": "HASSA Captain profile, vehicle classification, and consented live location.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "fullName": { "type": "string" },
+        "phone": { "type": "string" },
+        "email": { "type": "string" },
+        "zoneId": { "type": "string" },
+        "vehicleType": { "type": "string", "enum": ["MOTORCYCLE", "STOUTA", "KIA_TRUCK", "SMALL_CARGO", "PRIVATE_CAR", "OTHER_APPROVED"] },
+        "vehiclePlate": { "type": "string" },
+        "maxWeightKg": { "type": "integer" },
+        "maxVolumeLabel": { "type": "string" },
+        "vehicleApproved": { "type": "boolean" },
+        "approvalStatus": { "type": "string", "enum": ["PENDING", "APPROVED", "SUSPENDED", "REJECTED"] },
+        "available": { "type": "boolean" },
+        "activeOrderId": { "type": "string" },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "ratingAvg": { "type": "number" },
+        "totalDeliveries": { "type": "integer" },
+        "totalEarningsIqd": { "type": "integer" },
+        "pendingSettlementIqd": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "fullName", "phone", "zoneId", "vehicleType", "vehiclePlate", "approvalStatus", "available", "createdAt", "updatedAt"]
+    },
+    "HassaOrder": {
+      "title": "HassaOrder",
+      "description": "End-to-end delivery order connecting customer, merchant, and captain.",
+      "type": "object",
+      "properties": {
+        "customerUid": { "type": "string" },
+        "customerName": { "type": "string" },
+        "merchantId": { "type": "string" },
+        "merchantName": { "type": "string" },
+        "merchantOwnerUid": { "type": "string" },
+        "captainUid": { "type": "string" },
+        "zoneId": { "type": "string" },
+        "categoryId": { "type": "string" },
+        "deliveryAddress": { "type": "string" },
+        "notes": { "type": "string" },
+        "paymentMethod": { "type": "string" },
+        "couponCode": { "type": "string" },
+        "itemsSummary": { "type": "string" },
+        "itemCount": { "type": "integer" },
+        "subtotalIqd": { "type": "integer" },
+        "discountIqd": { "type": "integer" },
+        "deliveryFeeIqd": { "type": "integer" },
+        "commissionIqd": { "type": "integer" },
+        "captainEarningIqd": { "type": "integer" },
+        "totalIqd": { "type": "integer" },
+        "dispatchOpen": { "type": "boolean" },
+        "status": {
+          "type": "string",
+          "enum": [
+            "CREATED",
+            "MERCHANT_ACCEPTED",
+            "MERCHANT_PREPARING",
+            "CAPTAIN_ASSIGNED",
+            "CAPTAIN_TO_PICKUP",
+            "CAPTAIN_PICKED_UP",
+            "CAPTAIN_ON_THE_WAY",
+            "DELIVERED",
+            "CANCELLED",
+            "REJECTED"
+          ]
+        },
+        "rating": { "type": "integer" },
+        "reviewText": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["customerUid", "customerName", "merchantId", "merchantName", "merchantOwnerUid", "zoneId", "deliveryAddress", "paymentMethod", "itemsSummary", "itemCount", "subtotalIqd", "deliveryFeeIqd", "totalIqd", "status", "createdAt", "updatedAt"]
+    },
+    "CustomRequest": {
+      "title": "CustomRequest",
+      "description": "HASSA custom concierge request for items not listed in standard catalogs.",
+      "type": "object",
+      "properties": {
+        "customerUid": { "type": "string" },
+        "customerName": { "type": "string" },
+        "description": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "knownMerchantName": { "type": "string" },
+        "pickupZoneId": { "type": "string" },
+        "dropoffAddress": { "type": "string" },
+        "quantity": { "type": "integer" },
+        "approxWeightKg": { "type": "number" },
+        "notes": { "type": "string" },
+        "status": { "type": "string", "enum": ["SUBMITTED", "QUOTED", "ACCEPTED", "REJECTED", "IN_PROGRESS", "COMPLETED", "CANCELLED"] },
+        "quotedPriceIqd": { "type": "integer" },
+        "quotedDeliveryFeeIqd": { "type": "integer" },
+        "adminNotes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["customerUid", "customerName", "description", "pickupZoneId", "dropoffAddress", "quantity", "status", "createdAt", "updatedAt"]
+    },
+    "SettlementRecord": {
+      "title": "SettlementRecord",
+      "description": "Financial settlement payout record for captains and merchants.",
+      "type": "object",
+      "properties": {
+        "targetUid": { "type": "string" },
+        "targetName": { "type": "string" },
+        "targetRole": { "type": "string", "enum": ["CAPTAIN", "MERCHANT"] },
+        "zoneId": { "type": "string" },
+        "grossAmountIqd": { "type": "integer" },
+        "commissionIqd": { "type": "integer" },
+        "netPayoutIqd": { "type": "integer" },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "PAID", "CANCELLED"] },
+        "notes": { "type": "string" },
+        "processedByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["targetUid", "targetName", "targetRole", "grossAmountIqd", "commissionIqd", "netPayoutIqd", "status", "processedByUid", "createdAt", "updatedAt"]
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "Customer, captain, or merchant support ticket and complaint.",
+      "type": "object",
+      "properties": {
+        "authorUid": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorRole": { "type": "string" },
+        "orderId": { "type": "string" },
+        "subject": { "type": "string" },
+        "message": { "type": "string" },
+        "status": { "type": "string", "enum": ["OPEN", "IN_REVIEW", "RESOLVED", "CLOSED"] },
+        "resolutionNote": { "type": "string" },
+        "assignedAgentUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorUid", "authorName", "authorRole", "subject", "message", "status", "createdAt", "updatedAt"]
+    },
+    "AuditLogEntry": {
+      "title": "AuditLogEntry",
+      "description": "Immutable administrative and Super Admin audit trail entry.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string" },
+        "actorEmail": { "type": "string" },
+        "actorRole": { "type": "string" },
+        "action": { "type": "string" },
+        "targetCollection": { "type": "string" },
+        "targetId": { "type": "string" },
+        "beforeSummary": { "type": "string" },
+        "afterSummary": { "type": "string" },
+        "result": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "actorRole", "action", "targetCollection", "targetId", "result", "createdAt"]
+    },
+    "PlatformSettings": {
+      "title": "PlatformSettings",
+      "description": "Global HASSA platform feature switches, versions, and financial parameters.",
+      "type": "object",
+      "properties": {
+        "serviceEnabled": { "type": "boolean" },
+        "maintenanceMessageAr": { "type": "string" },
+        "minCustomerVersion": { "type": "string" },
+        "minCaptainVersion": { "type": "string" },
+        "minMerchantVersion": { "type": "string" },
+        "minAdminVersion": { "type": "string" },
+        "defaultCommissionPercent": { "type": "number" },
+        "captainSharePercent": { "type": "number" },
+        "superAdminUid": { "type": "string" },
+        "superAdminEmail": { "type": "string" },
+        "updatedByUid": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["serviceEnabled", "defaultCommissionPercent", "captainSharePercent", "updatedByUid", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Authenticated user account profiles."
+    },
+    "/users/{userId}/addresses/{addressId}": {
+      "schema": { "$ref": "#/entities/UserAddress" },
+      "description": "Customer saved delivery addresses."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminMember" },
+      "description": "RBAC administrative and staff accounts."
+    },
+    "/zones/{zoneId}": {
+      "schema": { "$ref": "#/entities/ZoneConfig" },
+      "description": "Nineveh operational delivery zones and fee schedule."
+    },
+    "/merchants/{merchantId}": {
+      "schema": { "$ref": "#/entities/MerchantStore" },
+      "description": "Partner merchants and restaurants."
+    },
+    "/merchants/{merchantId}/products/{productId}": {
+      "schema": { "$ref": "#/entities/ProductItem" },
+      "description": "Merchant catalog items."
+    },
+    "/captains/{captainUid}": {
+      "schema": { "$ref": "#/entities/CaptainProfile" },
+      "description": "Captain registrations, vehicle profiles, and live dispatch status."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/HassaOrder" },
+      "description": "Orders connecting customers, merchants, and captains."
+    },
+    "/custom_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/CustomRequest" },
+      "description": "HASSA Custom Request concierge submissions."
+    },
+    "/settlements/{settlementId}": {
+      "schema": { "$ref": "#/entities/SettlementRecord" },
+      "description": "Financial settlement records."
+    },
+    "/support_tickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/SupportTicket" },
+      "description": "Support complaints and dispute resolution."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLogEntry" },
+      "description": "Append-only Super Admin and Staff audit logs."
+    },
+    "/platform_config/{configId}": {
+      "schema": { "$ref": "#/entities/PlatformSettings" },
+      "description": "Global platform controls and version policies."
+    }
+  }
+}

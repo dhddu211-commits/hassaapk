@@ -1,0 +1,423 @@
+const {
+  initializeTestEnvironment,
+  assertFails,
+  assertSucceeds,
+} = require("@firebase/rules-unit-testing");
+const { test, before, after, beforeEach } = require("node:test");
+const fs = require("node:fs");
+
+let testEnv;
+const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
+const ALICE_UID = "alice_customer_1";
+const BOB_UID = "bob_customer_2";
+const MERCHANT_UID = "merchant_owner_1";
+const CAPTAIN_UID = "captain_driver_1";
+const SUPER_ADMIN_UID = "super_admin_1";
+const OPS_ADMIN_UID = "ops_manager_1";
+const SUPER_ADMIN_EMAIL = "dhddu211@gmail.com";
+
+const [emulatorHost, emulatorPortStr] = (process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085").split(":");
+const emulatorPort = parseInt(emulatorPortStr, 10);
+
+const pastTs = (ms = 5000) => new Date(Date.now() - ms);
+
+before(async () => {
+  const rules = fs.readFileSync("./firestore.rules", "utf8");
+  testEnv = await initializeTestEnvironment({
+    projectId: PROJECT_ID,
+    firestore: {
+      rules,
+      host: emulatorHost,
+      port: emulatorPort,
+    },
+  });
+});
+
+after(async () => {
+  if (testEnv) {
+    await testEnv.cleanup();
+  }
+});
+
+beforeEach(async () => {
+  if (testEnv) {
+    await testEnv.clearFirestore();
+  }
+});
+
+test("Unauthenticated users cannot read or write any HASSA collection", async () => {
+  const unauth = testEnv.unauthenticatedContext().firestore();
+  await assertFails(unauth.collection("users").get());
+  await assertFails(unauth.collection("merchants").where("approvalStatus", "==", "APPROVED").get());
+  await assertFails(unauth.collection("orders").where("customerUid", "==", ALICE_UID).get());
+  await assertFails(
+    unauth.collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Unauth",
+      role: "CUSTOMER",
+      createdAt: pastTs(),
+      updatedAt: pastTs(),
+    })
+  );
+});
+
+test("Email spoofing test: unverified Super Admin email is rejected", async () => {
+  const spoofedDb = testEnv.authenticatedContext(SUPER_ADMIN_UID, {
+    email: SUPER_ADMIN_EMAIL,
+    email_verified: false,
+  }).firestore();
+
+  await assertFails(
+    spoofedDb.collection("admins").doc(SUPER_ADMIN_UID).set({
+      uid: SUPER_ADMIN_UID,
+      email: SUPER_ADMIN_EMAIL,
+      displayName: "Spoofed",
+      role: "SUPER_ADMIN",
+      active: true,
+      createdByUid: SUPER_ADMIN_UID,
+      createdAt: pastTs(),
+      updatedAt: pastTs(),
+    })
+  );
+
+  await assertFails(
+    spoofedDb.collection("platform_config").doc("global").set({
+      serviceEnabled: true,
+      defaultCommissionPercent: 12.0,
+      captainSharePercent: 80.0,
+      updatedByUid: SUPER_ADMIN_UID,
+      updatedAt: pastTs(),
+    })
+  );
+});
+
+test("Super Admin lifecycle, RBAC staff creation, and privilege escalation prevention", async () => {
+  const superAdminDb = testEnv.authenticatedContext(SUPER_ADMIN_UID, {
+    email: SUPER_ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
+
+  // Verified Super Admin initializes own SUPER_ADMIN document
+  await assertSucceeds(
+    superAdminDb.collection("admins").doc(SUPER_ADMIN_UID).set({
+      uid: SUPER_ADMIN_UID,
+      email: SUPER_ADMIN_EMAIL,
+      displayName: "HASSA Super Admin",
+      role: "SUPER_ADMIN",
+      allowedZones: ["qayyarah", "jadaa", "south_mosul"],
+      permissions: ["ALL"],
+      active: true,
+      mfaVerified: true,
+      createdByUid: SUPER_ADMIN_UID,
+      createdAt: pastTs(),
+      updatedAt: pastTs(),
+    })
+  );
+
+  // Super Admin creates an Operations Manager
+  await assertSucceeds(
+    superAdminDb.collection("admins").doc(OPS_ADMIN_UID).set({
+      uid: OPS_ADMIN_UID,
+      email: "ops@hassa.iq",
+      displayName: "Ops Manager",
+      role: "OPERATIONS_MANAGER",
+      allowedZones: ["qayyarah"],
+      permissions: ["MANAGE_ORDERS", "MANAGE_ZONES"],
+      active: true,
+      mfaVerified: false,
+      createdByUid: SUPER_ADMIN_UID,
+      createdAt: pastTs(),
+      updatedAt: pastTs(),
+    })
+  );
+
+  // Operations Manager CANNOT promote themselves to SUPER_ADMIN or create another admin
+  const opsDb = testEnv.authenticatedContext(OPS_ADMIN_UID, {
+    email: "ops@hassa.iq",
+    email_verified: true,
+  }).firestore();
+
+  await assertFails(
+    opsDb.collection("admins").doc(OPS_ADMIN_UID).update({
+      role: "SUPER_ADMIN",
+      updatedAt: pastTs(1000),
+    })
+  );
+
+  await assertFails(
+    opsDb.collection("admins").doc("rogue_admin").set({
+      uid: "rogue_admin",
+      email: "rogue@hassa.iq",
+      displayName: "Rogue",
+      role: "ADMIN",
+      active: true,
+      createdByUid: OPS_ADMIN_UID,
+      createdAt: pastTs(),
+      updatedAt: pastTs(),
+    })
+  );
+
+  // Super Admin writes immutable audit log; updates/deletes are forbidden
+  await assertSucceeds(
+    superAdminDb.collection("audit_logs").doc("log_1").set({
+      actorUid: SUPER_ADMIN_UID,
+      actorEmail: SUPER_ADMIN_EMAIL,
+      actorRole: "SUPER_ADMIN",
+      action: "CREATE_STAFF",
+      targetCollection: "admins",
+      targetId: OPS_ADMIN_UID,
+      afterSummary: "Role=OPERATIONS_MANAGER",
+      result: "SUCCESS",
+      createdAt: pastTs(),
+    })
+  );
+
+  await assertFails(
+    superAdminDb.collection("audit_logs").doc("log_1").update({ result: "TAMPERED" })
+  );
+  await assertFails(
+    superAdminDb.collection("audit_logs").doc("log_1").delete()
+  );
+});
+
+test("User profile, address isolation, and shadow-field rejection", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "علي نينوى",
+      phone: "07701234567",
+      defaultZoneId: "qayyarah",
+      preferredLanguage: "ar",
+      role: "CUSTOMER",
+      createdAt: pastTs(),
+      updatedAt: pastTs(),
+    })
+  );
+
+  // Reject Ghost / @DocumentId "id" key on create
+  await assertFails(
+    aliceDb.collection("users").doc(BOB_UID).set({
+      id: BOB_UID,
+      userId: ALICE_UID,
+      displayName: "Bad",
+      role: "CUSTOMER",
+      createdAt: pastTs(),
+      updatedAt: pastTs(),
+    })
+  );
+
+  // Cross-user isolation
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).get());
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).update({ displayName: "Hacked", updatedAt: pastTs(1000) })
+  );
+
+  // Subcollection addresses
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("addresses").doc("addr_1").set({
+      userId: ALICE_UID,
+      label: "البيت",
+      zoneId: "qayyarah",
+      areaName: "القيارة - الحي العصري",
+      streetDetails: "قرب الجامع الكبير",
+      defaultAddress: true,
+      createdAt: pastTs(),
+      updatedAt: pastTs(),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("addresses").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("addresses").get()
+  );
+});
+
+test("Merchant Parent Gate, Product creation, Order lifecycle & Terminal State Lock", async () => {
+  const merchantDb = testEnv.authenticatedContext(MERCHANT_UID).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const captainDb = testEnv.authenticatedContext(CAPTAIN_UID).firestore();
+  const superAdminDb = testEnv.authenticatedContext(SUPER_ADMIN_UID, {
+    email: SUPER_ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
+
+  // Merchant creates store (PENDING)
+  await assertSucceeds(
+    merchantDb.collection("merchants").doc("merch_1").set({
+      ownerUid: MERCHANT_UID,
+      ownerName: "أبو زيد",
+      storeName: "مطعم دجلة",
+      categoryId: "restaurants",
+      zoneId: "qayyarah",
+      address: "الشارع العام - القيارة",
+      phone: "07711112222",
+      openNow: true,
+      approvalStatus: "PENDING",
+      createdAt: pastTs(),
+      updatedAt: pastTs(),
+    })
+  );
+
+  // Merchant CANNOT self-approve
+  await assertFails(
+    merchantDb.collection("merchants").doc("merch_1").update({
+      approvalStatus: "APPROVED",
+      updatedAt: pastTs(1000),
+    })
+  );
+
+  // Super Admin approves merchant
+  await assertSucceeds(
+    superAdminDb.collection("merchants").doc("merch_1").update({
+      approvalStatus: "APPROVED",
+      updatedAt: pastTs(1000),
+    })
+  );
+
+  // Merchant adds product; Customer CANNOT add product under merchant
+  await assertSucceeds(
+    merchantDb.collection("merchants").doc("merch_1").collection("products").doc("prod_1").set({
+      merchantId: "merch_1",
+      ownerUid: MERCHANT_UID,
+      name: "كباب عراقي",
+      priceIqd: 12000,
+      categoryId: "restaurants",
+      stockQty: 50,
+      available: true,
+      createdAt: pastTs(),
+      updatedAt: pastTs(),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("merchants").doc("merch_1").collection("products").doc("prod_hack").set({
+      merchantId: "merch_1",
+      ownerUid: ALICE_UID,
+      name: "Hack",
+      priceIqd: 100,
+      categoryId: "restaurants",
+      stockQty: 1,
+      available: true,
+      createdAt: pastTs(),
+      updatedAt: pastTs(),
+    })
+  );
+
+  // Customer creates order
+  await assertSucceeds(
+    aliceDb.collection("orders").doc("ord_1").set({
+      customerUid: ALICE_UID,
+      customerName: "علي نينوى",
+      merchantId: "merch_1",
+      merchantName: "مطعم دجلة",
+      merchantOwnerUid: MERCHANT_UID,
+      zoneId: "qayyarah",
+      deliveryAddress: "القيارة - الحي العصري",
+      paymentMethod: "CASH_ON_DELIVERY",
+      itemsSummary: "كباب عراقي × 2",
+      itemCount: 2,
+      subtotalIqd: 24000,
+      deliveryFeeIqd: 3000,
+      totalIqd: 27000,
+      dispatchOpen: false,
+      status: "CREATED",
+      createdAt: pastTs(),
+      updatedAt: pastTs(),
+    })
+  );
+
+  // Unfiltered list on orders fails for customer; filtered succeeds
+  await assertFails(aliceDb.collection("orders").get());
+  await assertSucceeds(aliceDb.collection("orders").where("customerUid", "==", ALICE_UID).get());
+
+  // Merchant accepts & opens dispatch
+  await assertSucceeds(
+    merchantDb.collection("orders").doc("ord_1").update({
+      status: "MERCHANT_PREPARING",
+      dispatchOpen: true,
+      updatedAt: pastTs(1000),
+    })
+  );
+
+  // Captain claims open dispatch order, then marks DELIVERED
+  await assertSucceeds(
+    captainDb.collection("orders").doc("ord_1").update({
+      captainUid: CAPTAIN_UID,
+      status: "CAPTAIN_ASSIGNED",
+      dispatchOpen: false,
+      updatedAt: pastTs(800),
+    })
+  );
+  await assertSucceeds(
+    captainDb.collection("orders").doc("ord_1").update({
+      status: "DELIVERED",
+      updatedAt: pastTs(500),
+    })
+  );
+
+  // Terminal state lock: neither captain nor customer can revert status from DELIVERED
+  await assertFails(
+    captainDb.collection("orders").doc("ord_1").update({
+      status: "CANCELLED",
+      updatedAt: pastTs(200),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("orders").doc("ord_1").update({
+      status: "CANCELLED",
+      updatedAt: pastTs(200),
+    })
+  );
+
+  // Customer CAN add rating after DELIVERED
+  await assertSucceeds(
+    aliceDb.collection("orders").doc("ord_1").update({
+      rating: 5,
+      reviewText: "سريع ومرتب",
+      updatedAt: pastTs(100),
+    })
+  );
+});
+
+test("Captain GPS consent rule: cannot update lat/lng while offline", async () => {
+  const captainDb = testEnv.authenticatedContext(CAPTAIN_UID).firestore();
+  await assertSucceeds(
+    captainDb.collection("captains").doc(CAPTAIN_UID).set({
+      uid: CAPTAIN_UID,
+      fullName: "كابتن حسن",
+      phone: "07709998888",
+      zoneId: "qayyarah",
+      vehicleType: "MOTORCYCLE",
+      vehiclePlate: "نينوى 12345",
+      maxWeightKg: 25,
+      maxVolumeLabel: "صندوق توصيل متوسط",
+      vehicleApproved: false,
+      approvalStatus: "PENDING",
+      available: false,
+      createdAt: pastTs(),
+      updatedAt: pastTs(),
+    })
+  );
+
+  // Cannot send GPS while available == false
+  await assertFails(
+    captainDb.collection("captains").doc(CAPTAIN_UID).update({
+      lat: 35.798,
+      lng: 43.293,
+      updatedAt: pastTs(500),
+    })
+  );
+
+  // Going available allows consented GPS update
+  await assertSucceeds(
+    captainDb.collection("captains").doc(CAPTAIN_UID).update({
+      available: true,
+      lat: 35.798,
+      lng: 43.293,
+      updatedAt: pastTs(200),
+    })
+  );
+});

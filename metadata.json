@@ -1,0 +1,6 @@
+{
+  "name": "هسّه | HASSA",
+  "description": "منظومة هسّه الشاملة للتوصيل والخدمات في محافظة نينوى: تطبيقات الزبون والكابتن والتاجر والإدارة والسوبر أدمن مع قاعدة بيانات مركزية.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,12 @@
+{
+  "name": "hassa-central-backend",
+  "version": "1.0.0",
+  "description": "Central Firebase Cloud Functions, Pricing, Dispatch, and RBAC backend for HASSA Nineveh Ecosystem",
+  "main": "lib/functions/index.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test ../firestore.test.js"
+  }
+}
