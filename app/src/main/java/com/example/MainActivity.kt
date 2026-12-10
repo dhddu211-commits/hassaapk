@@ -288,32 +288,32 @@ private fun HassaEcosystemPortal(
       PortalModuleItem(
         target = HassaAppTarget.CUSTOMER,
         title = if (isAr) "هسّه | الزبون" else "HASSA Customer",
-        subtitle = if (isAr) "التسوق، الطلبات الخاصة، السلة، التتبع المباشر" else "Shop, Custom Requests, Cart & Live Tracking",
-        packageId = "com.hassa.customer (HASSA_CUSTOMER.apk)",
+        subtitle = if (isAr) "التسوق من المتاجر والمطاعم، الطلبات الخاصة، وتتبع طلبك لبابك" else "Browse stores, custom requests, and track your delivery",
+        brandNote = if (isAr) "هسّه.. طلبك ببابك!" else "Your order at your door!",
         icon = Icons.Default.ShoppingBag,
         testTag = "launch_customer_app",
       ),
       PortalModuleItem(
         target = HassaAppTarget.CAPTAIN,
         title = if (isAr) "هسّه كابتن" else "HASSA Captain",
-        subtitle = if (isAr) "المهام المفتوحة، تحديث الحالة، GPS، الأرباح" else "Open Dispatch, Delivery Steps, GPS & Earnings",
-        packageId = "com.hassa.captain (HASSA_CAPTAIN.apk)",
+        subtitle = if (isAr) "استلام الطلبات القريبة، خطوات التوصيل، والأرباح اليومية" else "Accept nearby orders, delivery steps, and daily earnings",
+        brandNote = if (isAr) "شركاء التوصيل في نينوى" else "Nineveh Delivery Partners",
         icon = Icons.Default.DeliveryDining,
         testTag = "launch_captain_app",
       ),
       PortalModuleItem(
         target = HassaAppTarget.MERCHANT,
         title = if (isAr) "هسّه للتجار" else "HASSA Merchant",
-        subtitle = if (isAr) "إدارة المتجر، المنتجات، العروض، طلبات الزبائن" else "Store Profile, Inventory, Offers & Orders",
-        packageId = "com.hassa.merchant (HASSA_MERCHANT.apk)",
+        subtitle = if (isAr) "إدارة المتجر، المنتجات، العروض، وطلبات الزبائن" else "Store profile, products, offers, and customer orders",
+        brandNote = if (isAr) "للمطاعم والمتاجر والأسواق" else "For Restaurants & Stores",
         icon = Icons.Default.Storefront,
         testTag = "launch_merchant_app",
       ),
       PortalModuleItem(
         target = HassaAppTarget.ADMIN,
-        title = if (isAr) "هسّه الإدارة & Super Admin" else "HASSA Admin & Super Admin",
-        subtitle = if (isAr) "التحكم المركزي، RBAC، مناطق نينوى، المالية والسجلات" else "Central Ops, RBAC, Nineveh Zones, Finance & Audit",
-        packageId = "com.hassa.admin (HASSA_ADMIN.apk)",
+        title = if (isAr) "هسّه | الإدارة" else "HASSA Management",
+        subtitle = if (isAr) "متابعة الطلبات، اعتماد المتاجر والكباتن، ومناطق نينوى" else "Orders, store & captain approvals, and Nineveh zones",
+        brandNote = if (isAr) "إدارة تشغيل هسّه" else "HASSA Operations Center",
         icon = Icons.Default.AdminPanelSettings,
         testTag = "launch_admin_app",
       ),
@@ -327,13 +327,13 @@ private fun HassaEcosystemPortal(
       TopAppBar(
         title = {
           Text(
-            text = if (isAr) "منظومة هسّه | نينوى" else "HASSA Ecosystem",
+            text = if (isAr) "هسّه | نينوى" else "HASSA Nineveh",
             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
           )
         },
         actions = {
           IconButton(onClick = onCycleThemeMode) {
-            Icon(Icons.Default.DarkMode, contentDescription = "المظهر: ${themeMode.name}")
+            Icon(Icons.Default.DarkMode, contentDescription = themeMode.label(isAr))
           }
           IconButton(onClick = onToggleLanguage) {
             Icon(Icons.Default.Language, contentDescription = "تبديل اللغة")
@@ -357,7 +357,7 @@ private fun HassaEcosystemPortal(
     ) {
       HassaOfflineBanner(
         visible = !isOnline,
-        text = if (isAr) "وضع عدم الاتصال — البيانات المخزنة متاحة" else "Offline mode",
+        text = if (isAr) "لا يوجد اتصال بالإنترنت حالياً" else "No internet connection",
       )
       LazyColumn(
         modifier = Modifier.widthIn(max = 820.dp).fillMaxSize(),
@@ -386,15 +386,15 @@ private fun HassaEcosystemPortal(
                 Text(email, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
               }
               if (isSuperAdminEmail) {
-                HassaStatusBadge(text = "Super Admin", tone = BadgeTone.PRIMARY)
+                HassaStatusBadge(text = if (isAr) "الإدارة العليا" else "Executive", tone = BadgeTone.PRIMARY)
               }
             }
             Spacer(Modifier.height(HassaSpacing.sm))
             Text(
               text = if (isAr) {
-                "مناطق الانطلاق النشطة: ${NinevehZone.entries.filter { it.isLaunchZone }.joinToString(" • ") { it.nameAr }}"
+                "مناطق الخدمة الحالية: ${NinevehZone.entries.filter { it.isLaunchZone }.joinToString(" • ") { it.nameAr }}"
               } else {
-                "Active Launch Zones: Al-Qayyarah, Al-Jada'a, South Mosul, Nearby Villages"
+                "Active Zones: Al-Qayyarah, Al-Jada'a, South Mosul, Nearby Villages"
               },
               style = MaterialTheme.typography.bodySmall,
               color = colors.secondaryTextAccessible,
@@ -426,12 +426,12 @@ private fun HassaEcosystemPortal(
               Column(modifier = Modifier.weight(1f)) {
                 Text(card.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Text(card.subtitle, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
-                Text(card.packageId, style = MaterialTheme.typography.labelSmall, color = colors.secondaryTextAccessible)
+                Text(card.brandNote, style = MaterialTheme.typography.labelSmall, color = colors.secondaryTextAccessible)
               }
             }
             Spacer(Modifier.height(HassaSpacing.md))
             HassaPrimaryButton(
-              text = if (isAr) "فتح التطبيق" else "Open App",
+              text = if (isAr) "دخول" else "Enter",
               onClick = { onSelectTarget(card.target) },
               modifier = Modifier.fillMaxWidth(),
               testTag = card.testTag,
@@ -447,7 +447,7 @@ private data class PortalModuleItem(
   val target: HassaAppTarget,
   val title: String,
   val subtitle: String,
-  val packageId: String,
+  val brandNote: String,
   val icon: androidx.compose.ui.graphics.vector.ImageVector,
   val testTag: String,
 )

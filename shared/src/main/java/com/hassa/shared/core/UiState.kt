@@ -70,5 +70,15 @@ fun Throwable.unwrapFirestoreMessage(fallback: String): String {
   val firestoreError = generateSequence(this) { it.cause }
     .filterIsInstance<FirebaseFirestoreException>()
     .firstOrNull()
-  return firestoreError?.localizedMessage ?: localizedMessage ?: fallback
+  if (firestoreError != null) {
+    return when (firestoreError.code) {
+      FirebaseFirestoreException.Code.PERMISSION_DENIED -> "لا تتوفر صلاحية كافية لهذه العملية"
+      FirebaseFirestoreException.Code.UNAVAILABLE,
+      FirebaseFirestoreException.Code.DEADLINE_EXCEEDED -> "يرجى التحقق من اتصال الإنترنت والمحاولة مرة أخرى"
+      else -> fallback
+    }
+  }
+  val msg = localizedMessage?.trim().orEmpty()
+  val containsArabic = msg.any { it in '\u0600'..'\u06FF' }
+  return if (containsArabic) msg else fallback
 }

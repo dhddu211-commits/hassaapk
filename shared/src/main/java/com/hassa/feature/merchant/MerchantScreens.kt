@@ -62,6 +62,7 @@ import com.hassa.shared.core.NinevehZone
 import com.hassa.shared.core.OrderStatus
 import com.hassa.shared.core.ThemeModePreference
 import com.hassa.shared.core.UiState
+import com.hassa.shared.core.formatSettlementStatus
 import com.hassa.shared.designsystem.BadgeTone
 import com.hassa.shared.designsystem.HassaAdaptiveScaffold
 import com.hassa.shared.designsystem.HassaCard
@@ -512,7 +513,7 @@ private fun MerchantFinanceAndSettingsTab(
     if (settlementsState is UiState.Success && settlementsState.data.isNotEmpty()) {
       items(settlementsState.data, key = { it.id }) { s ->
         HassaCard {
-          Text("تسوية مالية: ${HassaPricingEngine.formatIqd(s.netPayoutIqd, isAr)} — ${s.status}")
+          Text("تسوية مالية: ${HassaPricingEngine.formatIqd(s.netPayoutIqd, isAr)} — ${formatSettlementStatus(s.status, isAr)}")
         }
       }
     }
@@ -540,7 +541,7 @@ private fun MerchantFinanceAndSettingsTab(
     item {
       HassaCard {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          HassaSecondaryButton("المظهر: ${themeMode.name}", onCycleThemeMode, Modifier.weight(1f), icon = Icons.Default.DarkMode)
+          HassaSecondaryButton(if (isAr) "المظهر: ${themeMode.label(isAr)}" else "Theme: ${themeMode.label(isAr)}", onCycleThemeMode, Modifier.weight(1f), icon = Icons.Default.DarkMode)
           HassaSecondaryButton(if (isAr) "English" else "العربية", onToggleLanguage, Modifier.weight(1f), icon = Icons.Default.Language)
         }
         Spacer(Modifier.height(8.dp))

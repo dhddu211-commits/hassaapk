@@ -4,12 +4,12 @@ enum class HassaAppTarget(val titleAr: String, val titleEn: String, val appId: S
   CUSTOMER("هسّه | الزبون", "HASSA Customer", "com.hassa.customer"),
   CAPTAIN("هسّه كابتن", "HASSA Captain", "com.hassa.captain"),
   MERCHANT("هسّه للتجار", "HASSA Merchant", "com.hassa.merchant"),
-  ADMIN("هسّه الإدارة & Super Admin", "HASSA Admin & Super Admin", "com.hassa.admin");
+  ADMIN("هسّه | الإدارة", "HASSA Management", "com.hassa.admin");
 }
 
 enum class HassaRole(val labelAr: String, val labelEn: String) {
-  SUPER_ADMIN("المدير الأعلى | Super Admin", "Super Administrator"),
-  ADMIN("مدير عام", "Admin"),
+  SUPER_ADMIN("المدير العام للمنظومة", "Executive Director"),
+  ADMIN("مدير عام", "Manager"),
   OPERATIONS_MANAGER("مدير العمليات والتشغيل", "Operations Manager"),
   FINANCE_MANAGER("المدير المالي", "Finance Manager"),
   MERCHANT_MANAGER("مدير المتاجر والتجار", "Merchant Manager"),
@@ -41,15 +41,15 @@ enum class HassaRole(val labelAr: String, val labelEn: String) {
 
 enum class HassaPermission(val labelAr: String, val labelEn: String) {
   MANAGE_USERS("إدارة المستخدمين", "Manage Users"),
-  MANAGE_STAFF("إدارة الموظفين والمديرين", "Manage Staff & Admins"),
+  MANAGE_STAFF("إدارة الموظفين والمديرين", "Manage Staff"),
   MANAGE_CAPTAINS("إدارة الكباتن", "Manage Captains"),
   MANAGE_MERCHANTS("إدارة المتاجر والتجار", "Manage Merchants"),
   MANAGE_ORDERS("إدارة الطلبات والتشغيل", "Manage Orders"),
   MANAGE_ZONES("إدارة المناطق والأسعار", "Manage Zones & Pricing"),
   MANAGE_FINANCE("إدارة المالية والتسويات", "Manage Finance & Settlements"),
   MANAGE_SUPPORT("إدارة الدعم والشكاوى", "Manage Support & Disputes"),
-  VIEW_AUDIT_LOGS("مراجعة سجل النشاطات", "View Audit Logs"),
-  MANAGE_PLATFORM_CONFIG("إدارة إعدادات المنصة والأمان", "Manage Platform & Security"),
+  VIEW_AUDIT_LOGS("مراجعة سجل النشاطات", "View Activity Logs"),
+  MANAGE_PLATFORM_CONFIG("إدارة إعدادات المنصة والأمان", "Manage Platform Settings"),
 }
 
 enum class NinevehZone(
@@ -184,7 +184,61 @@ enum class PaymentMethod(val labelAr: String, val labelEn: String) {
   }
 }
 
-enum class ThemeModePreference { SYSTEM, LIGHT, DARK }
+enum class ThemeModePreference(val labelAr: String, val labelEn: String) {
+  SYSTEM("تلقائي", "Auto"),
+  LIGHT("فاتح", "Light"),
+  DARK("داكن", "Dark");
+
+  fun label(isAr: Boolean): String = if (isAr) labelAr else labelEn
+}
+
+fun formatSettlementStatus(raw: String, isAr: Boolean): String = when (raw) {
+  "PAID" -> if (isAr) "تم الصرف" else "Paid"
+  "APPROVED" -> if (isAr) "معتمد للصرف" else "Approved"
+  "CANCELLED" -> if (isAr) "ملغى" else "Cancelled"
+  else -> if (isAr) "قيد المراجعة" else "Pending"
+}
+
+fun formatTicketStatus(raw: String, isAr: Boolean): String = when (raw) {
+  "OPEN" -> if (isAr) "مفتوحة" else "Open"
+  "IN_REVIEW" -> if (isAr) "قيد المراجعة" else "In Review"
+  "RESOLVED" -> if (isAr) "تمت المعالجة" else "Resolved"
+  "CLOSED" -> if (isAr) "مغلقة" else "Closed"
+  else -> if (isAr) "قيد المتابعة" else "Pending"
+}
+
+fun formatPartnerRole(raw: String, isAr: Boolean): String = when (raw) {
+  "CAPTAIN" -> if (isAr) "كابتن" else "Captain"
+  "MERCHANT" -> if (isAr) "تاجر" else "Merchant"
+  "CUSTOMER" -> if (isAr) "زبون" else "Customer"
+  else -> HassaRole.fromRaw(raw).let { if (isAr) it.labelAr else it.labelEn }
+}
+
+fun formatAuditAction(raw: String, isAr: Boolean): String = when (raw) {
+  "UPSERT_ZONE" -> if (isAr) "تحديث منطقة والتسعيرة" else "Zone Updated"
+  "UPDATE_MERCHANT_STATUS" -> if (isAr) "تحديث حالة متجر" else "Store Status Updated"
+  "QUOTE_CUSTOM_REQUEST" -> if (isAr) "تسعير طلب خاص" else "Custom Request Quoted"
+  "UPDATE_CAPTAIN_APPROVAL" -> if (isAr) "تحديث اعتماد كابتن" else "Captain Approval Updated"
+  "RESOLVE_TICKET" -> if (isAr) "معالجة تذكرة دعم" else "Ticket Resolved"
+  "CREATE_SETTLEMENT" -> if (isAr) "إنشاء تسوية مالية" else "Settlement Created"
+  "UPDATE_SETTLEMENT" -> if (isAr) "تحديث تسوية مالية" else "Settlement Updated"
+  "INITIALIZE_SUPER_ADMIN_AND_ECOSYSTEM" -> if (isAr) "تفعيل إدارة هسّه ومناطق نينوى" else "HASSA Management Activated"
+  "UPSERT_STAFF_ACCOUNT" -> if (isAr) "تحديث حساب موظف" else "Staff Account Updated"
+  "UPDATE_PLATFORM_CONFIG" -> if (isAr) "تحديث إعدادات هسّه" else "Platform Settings Updated"
+  else -> if (isAr) "إجراء إداري" else "Administrative Action"
+}
+
+fun formatCollectionName(raw: String, isAr: Boolean): String = when (raw) {
+  "zones" -> if (isAr) "مناطق نينوى" else "Zones"
+  "merchants" -> if (isAr) "المتاجر" else "Stores"
+  "custom_requests" -> if (isAr) "الطلبات الخاصة" else "Custom Requests"
+  "captains" -> if (isAr) "الكباتن" else "Captains"
+  "support_tickets" -> if (isAr) "الدعم والشكاوى" else "Support"
+  "settlements" -> if (isAr) "التسويات المالية" else "Settlements"
+  "admins" -> if (isAr) "فريق الإدارة" else "Management Team"
+  "platform_config" -> if (isAr) "إعدادات المنصة" else "Platform Settings"
+  else -> if (isAr) "السجلات" else "Records"
+}
 
 enum class AppLanguage(val code: String, val labelAr: String, val labelEn: String) {
   ARABIC("ar", "العربية", "Arabic"),

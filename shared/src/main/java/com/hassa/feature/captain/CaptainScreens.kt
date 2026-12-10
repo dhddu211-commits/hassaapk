@@ -68,6 +68,8 @@ import com.hassa.shared.core.OrderStatus
 import com.hassa.shared.core.ThemeModePreference
 import com.hassa.shared.core.UiState
 import com.hassa.shared.core.VehicleType
+import com.hassa.shared.core.formatSettlementStatus
+import com.hassa.shared.core.formatTicketStatus
 import com.hassa.shared.designsystem.BadgeTone
 import com.hassa.shared.designsystem.HassaAdaptiveScaffold
 import com.hassa.shared.designsystem.HassaCard
@@ -136,7 +138,7 @@ fun CaptainAppRoot(
   }
 
   val navItems = listOf(
-    HassaNavItem("dispatch", if (isAr) "الطلبات" else "Dispatch", Icons.Filled.DeliveryDining, Icons.Outlined.DeliveryDining),
+    HassaNavItem("dispatch", if (isAr) "الطلبات" else "Orders", Icons.Filled.DeliveryDining, Icons.Outlined.DeliveryDining),
     HassaNavItem("history", if (isAr) "سجلّي" else "History", Icons.Filled.ReceiptLong, Icons.Outlined.ReceiptLong),
     HassaNavItem("earnings", if (isAr) "الأرباح" else "Earnings", Icons.Filled.AccountBalanceWallet, Icons.Outlined.AccountBalanceWallet),
     HassaNavItem("vehicle", if (isAr) "المركبة" else "Vehicle", Icons.Filled.DirectionsBike, Icons.Outlined.DirectionsBike),
@@ -359,7 +361,11 @@ private fun CaptainDispatchTab(
               },
             )
             Text(
-              text = if (profile.available) "متاح (GPS نشط)" else "غير متاح",
+              text = if (profile.available) {
+                if (isAr) "متاح لاستلام الطلبات" else "Available for Orders"
+              } else {
+                if (isAr) "غير متاح" else "Unavailable"
+              },
               style = MaterialTheme.typography.labelSmall,
               color = if (profile.available) colors.success else colors.textSecondary,
             )
@@ -370,7 +376,7 @@ private fun CaptainDispatchTab(
           Icon(Icons.Default.GpsFixed, contentDescription = null, tint = colors.secondaryTextAccessible, modifier = Modifier.width(16.dp))
           Spacer(Modifier.width(6.dp))
           Text(
-            text = "لا يتم جمع الموقع الجغرافي أبداً عندما تكون غير متاح للعمل.",
+            text = if (isAr) "تُشارك منطقة تواجدك فقط أثناء تفعيل حالة الاستعداد للتوصيل." else "Your location is shared only while online for deliveries.",
             style = MaterialTheme.typography.labelSmall,
             color = colors.textSecondary,
           )
@@ -546,7 +552,7 @@ private fun CaptainEarningsTab(
             HassaCard {
               Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("صافي المستحق: ${HassaPricingEngine.formatIqd(s.netPayoutIqd, isAr)}", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
-                HassaStatusBadge(text = s.status, tone = if (s.status == "PAID") BadgeTone.SUCCESS else BadgeTone.WARNING)
+                HassaStatusBadge(text = formatSettlementStatus(s.status, isAr), tone = if (s.status == "PAID") BadgeTone.SUCCESS else BadgeTone.WARNING)
               }
               if (s.notes.isNotBlank()) Text(s.notes, style = MaterialTheme.typography.bodySmall)
             }
@@ -616,14 +622,14 @@ private fun CaptainVehicleAndSupportTab(
         )
         if (ticketsState is UiState.Success && ticketsState.data.isNotEmpty()) {
           Spacer(Modifier.height(8.dp))
-          ticketsState.data.forEach { t -> Text("• ${t.subject} (${t.status})", style = MaterialTheme.typography.bodySmall) }
+          ticketsState.data.forEach { t -> Text("• ${t.subject} (${formatTicketStatus(t.status, isAr)})", style = MaterialTheme.typography.bodySmall) }
         }
       }
     }
     item {
       HassaCard {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          HassaSecondaryButton(text = "المظهر: ${themeMode.name}", icon = Icons.Default.DarkMode, onClick = onCycleThemeMode, modifier = Modifier.weight(1f))
+          HassaSecondaryButton(text = if (isAr) "المظهر: ${themeMode.label(isAr)}" else "Theme: ${themeMode.label(isAr)}", icon = Icons.Default.DarkMode, onClick = onCycleThemeMode, modifier = Modifier.weight(1f))
           HassaSecondaryButton(text = if (isAr) "English" else "العربية", icon = Icons.Default.Language, onClick = onToggleLanguage, modifier = Modifier.weight(1f))
         }
         Spacer(Modifier.height(8.dp))

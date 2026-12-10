@@ -141,7 +141,7 @@ fun onGoogleSignInClicked(
   onAuthCancelled: () -> Unit = {},
 ) {
   if (webClientId.isBlank()) {
-    onAuthError("Google Sign-In configuration missing: default_web_client_id not found")
+    onAuthError("تعذر تهيئة تسجيل الدخول حالياً")
     return
   }
   val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = webClientId).build()
@@ -159,14 +159,14 @@ fun onGoogleSignInClicked(
         Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
         onAuthSuccess()
       } else {
-        onAuthError("Unexpected credential type")
+        onAuthError("تعذر إتمام تسجيل الدخول، حاول مرة أخرى")
       }
     } catch (e: GetCredentialCancellationException) {
-      Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
+      Log.w("Auth", "Sign-In flow cancelled or dismissed: ${e.message}", e)
       onAuthCancelled()
     } catch (e: Exception) {
-      Log.e("Auth", "Google Sign-In failed", e)
-      onAuthError(e.localizedMessage ?: "فشل تسجيل الدخول عبر Google")
+      Log.e("Auth", "Sign-In failed", e)
+      onAuthError("تعذر تسجيل الدخول، يرجى المحاولة مرة أخرى")
     }
   }
 }
@@ -284,7 +284,7 @@ fun HassaAuthScreen(
           Icon(Icons.Default.VerifiedUser, contentDescription = null, tint = colors.secondaryTextAccessible)
           Spacer(Modifier.width(8.dp))
           Text(
-            text = if (isAr) "تسجيل دخول آمن وموثق" else "Verified Secure Sign-In",
+            text = if (isAr) "مرحباً بك في هسّه" else "Welcome to HASSA",
             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
             color = colors.textPrimary,
           )
@@ -292,9 +292,9 @@ fun HassaAuthScreen(
         Spacer(Modifier.height(HassaSpacing.sm))
         Text(
           text = if (isAr) {
-            "يرتبط حسابك مباشرة بقاعدة بيانات هسّه المركزية لحفظ الطلبات، العناوين، الصلاحيات، والمستحقات بأمان تام."
+            "اطلب من مطاعم ومتاجر نينوى أو أرسل طلبك الخاص، وتابع وصوله مباشرة إلى باب بيتك."
           } else {
-            "Your Google account securely syncs orders, addresses, permissions, and settlements with HASSA."
+            "Order from Nineveh stores or send custom requests, delivered right to your door."
           },
           style = MaterialTheme.typography.bodySmall,
           color = colors.textSecondary,
@@ -343,7 +343,7 @@ fun HassaAuthScreen(
             Icon(Icons.Default.Login, contentDescription = null)
             Spacer(Modifier.width(8.dp))
             Text(
-              text = if (isAr) "تسجيل الدخول عبر Google" else "Sign in with Google",
+              text = if (isAr) "تسجيل الدخول" else "Sign In",
               style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
             )
           }
@@ -370,7 +370,7 @@ fun HassaAuthScreen(
           Icon(Icons.Default.Security, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(16.dp))
           Spacer(Modifier.width(6.dp))
           Text(
-            text = if (isAr) "محمي بقواعد Zero-Trust RBAC والتحقق عبر Google" else "Protected by Zero-Trust RBAC & Google Auth",
+            text = if (isAr) "هسّه.. سرعة وأمان في كل طلب" else "HASSA.. Fast & reliable every order",
             style = MaterialTheme.typography.labelSmall,
             color = colors.textSecondary,
           )

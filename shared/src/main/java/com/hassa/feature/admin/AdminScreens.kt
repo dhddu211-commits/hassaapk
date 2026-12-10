@@ -74,6 +74,11 @@ import com.hassa.shared.core.OrderStatus
 import com.hassa.shared.core.ThemeModePreference
 import com.hassa.shared.core.UiState
 import com.hassa.shared.core.VehicleType
+import com.hassa.shared.core.formatAuditAction
+import com.hassa.shared.core.formatCollectionName
+import com.hassa.shared.core.formatPartnerRole
+import com.hassa.shared.core.formatSettlementStatus
+import com.hassa.shared.core.formatTicketStatus
 import com.hassa.shared.designsystem.BadgeTone
 import com.hassa.shared.designsystem.HassaAdaptiveScaffold
 import com.hassa.shared.designsystem.HassaCard
@@ -171,7 +176,7 @@ fun AdminAppRoot(
   val hasStaffAccess = isSuperAdmin || (adminMember != null && adminMember.active)
 
   HassaAdaptiveScaffold(
-    title = if (isSuperAdmin) "هسّه | Super Admin" else if (isAr) "هسّه | الإدارة" else "HASSA Admin",
+    title = if (isAr) "هسّه | الإدارة" else "HASSA Management",
     navItems = navItems,
     selectedNavId = selectedTab,
     onSelectNav = { selectedTab = it },
@@ -180,7 +185,7 @@ fun AdminAppRoot(
     snackbarHost = { SnackbarHost(snackbarHostState) },
     topBarActions = {
       IconButton(onClick = onCycleThemeMode) {
-        Icon(Icons.Default.DarkMode, contentDescription = "المظهر: ${themeMode.name}")
+        Icon(Icons.Default.DarkMode, contentDescription = themeMode.label(isAr))
       }
       IconButton(onClick = onToggleLanguage) {
         Icon(Icons.Default.Language, contentDescription = "تبديل اللغة")
@@ -219,7 +224,7 @@ fun AdminAppRoot(
       Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
         HassaErrorState(
           title = "صلاحيات الإدارة غير مفعّلة لهذا الحساب",
-          message = "حسابك ($currentUserEmail) لا يمتلك تفويض موظف إداري في قاعدة هسّه المركزية. اطلب من Super Admin إضافتك بصلاحيات الدور المحدد عبر UID:\n$currentUserId",
+          message = "هذا الحساب ($currentUserEmail) غير مفعّل ضمن فريق إدارة هسّه. يرجى التواصل مع الإدارة لتفعيل صلاحياتك.",
           onRetry = onSwitchPortal ?: onSignOut,
         )
       }
@@ -256,20 +261,20 @@ fun AdminAppRoot(
                     fontWeight = FontWeight.Bold,
                   )
                   Text(
-                    text = if (isSuperAdmin) "المدير الأعلى والمالك السيادي للنظام | Super Admin" else HassaRole.fromRaw(adminMember?.role).labelAr,
+                    text = if (isSuperAdmin) "المدير العام للمنظومة" else HassaRole.fromRaw(adminMember?.role).labelAr,
                     style = MaterialTheme.typography.bodySmall,
                     color = LocalHassaColors.current.textSecondary,
                   )
                 }
                 HassaStatusBadge(
-                  text = if (isSuperAdmin) "SUPER ADMIN" else adminMember?.role ?: "STAFF",
+                  text = if (isSuperAdmin) "الإدارة العليا" else HassaRole.fromRaw(adminMember?.role).labelAr,
                   tone = BadgeTone.PRIMARY,
                 )
               }
               if (vm.isBootstrapOwner && (adminMember == null || (zonesState as? UiState.Success)?.data.orEmpty().isEmpty())) {
                 Spacer(Modifier.height(HassaSpacing.md))
                 HassaPrimaryButton(
-                  text = "تهيئة حساب السوبر أدمن ومناطق نينوى الافتراضية",
+                  text = "تفعيل حساب الإدارة وتجهيز مناطق نينوى",
                   icon = Icons.Default.AdminPanelSettings,
                   loading = isBusy,
                   modifier = Modifier.fillMaxWidth(),
@@ -295,7 +300,7 @@ fun AdminAppRoot(
           item {
             Row(horizontalArrangement = Arrangement.spacedBy(HassaSpacing.md)) {
               HassaStatCard(
-                title = "إجمالي المبيعات (GMV)",
+                title = "إجمالي المبيعات",
                 value = HassaPricingEngine.formatIqd(gmv, isAr),
                 icon = Icons.Default.AccountBalance,
                 tone = BadgeTone.SUCCESS,
@@ -537,10 +542,10 @@ fun AdminAppRoot(
               Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.Security, contentDescription = null, tint = LocalHassaColors.current.secondaryTextAccessible)
                 Spacer(Modifier.width(8.dp))
-                Text("فريق الإدارة والصلاحيات (RBAC)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text("فريق الإدارة والموظفين", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
               }
               Text(
-                text = "حماية Zero-Trust: السوبر أدمن فقط يملك صلاحية إضافة الموظفين وتعديل أدوارهم ومناطقهم في نينوى.",
+                text = "تنظيم الصلاحيات: المدير العام للمنظومة يحدد أدوار الموظفين ومناطقهم في نينوى.",
                 style = MaterialTheme.typography.bodySmall,
                 color = LocalHassaColors.current.textSecondary,
               )
@@ -636,9 +641,9 @@ fun AdminAppRoot(
             items(settlements, key = { it.id }) { s ->
               HassaCard(modifier = Modifier.fillMaxWidth()) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                  Text("${s.targetName} (${s.targetRole})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                  Text("${s.targetName} (${formatPartnerRole(s.targetRole, isAr)})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                   HassaStatusBadge(
-                    text = s.status,
+                    text = formatSettlementStatus(s.status, isAr),
                     tone = if (s.status == "PAID") BadgeTone.SUCCESS else BadgeTone.WARNING,
                   )
                 }
@@ -657,7 +662,7 @@ fun AdminAppRoot(
                       )
                     }
                     HassaPrimaryButton(
-                      text = "تم الدفع (PAID)",
+                      text = "تأكيد الصرف",
                       onClick = { vm.updateSettlementStatus(s.id, "PAID") },
                       modifier = Modifier.weight(1f),
                     )
@@ -700,11 +705,11 @@ fun AdminAppRoot(
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                   Text(ticket.subject, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                   HassaStatusBadge(
-                    text = ticket.status,
+                    text = formatTicketStatus(ticket.status, isAr),
                     tone = if (ticket.status == "RESOLVED" || ticket.status == "CLOSED") BadgeTone.SUCCESS else BadgeTone.WARNING,
                   )
                 }
-                Text("من: ${ticket.authorName} (${ticket.authorRole})", style = MaterialTheme.typography.bodySmall)
+                Text("من: ${ticket.authorName} (${formatPartnerRole(ticket.authorRole, isAr)})", style = MaterialTheme.typography.bodySmall)
                 Text(ticket.message, style = MaterialTheme.typography.bodyMedium)
                 if (ticket.status == "OPEN" || ticket.status == "IN_REVIEW") {
                   Spacer(Modifier.height(8.dp))
@@ -719,16 +724,16 @@ fun AdminAppRoot(
 
           item {
             Spacer(Modifier.height(HassaSpacing.sm))
-            Text("سجل التدقيق غير القابل للتعديل (Audit Logs)", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text("سجل العمليات والرقابة", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
           }
 
           items(logs.take(40), key = { it.id }) { log ->
             HassaCard(modifier = Modifier.fillMaxWidth()) {
               Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(log.action, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                HassaStatusBadge(text = log.actorRole, tone = BadgeTone.INFO)
+                Text(formatAuditAction(log.action, isAr), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                HassaStatusBadge(text = formatPartnerRole(log.actorRole, isAr), tone = BadgeTone.INFO)
               }
-              Text("${log.targetCollection}/${log.targetId}", style = MaterialTheme.typography.bodySmall)
+              Text(formatCollectionName(log.targetCollection, isAr), style = MaterialTheme.typography.bodySmall)
               if (log.afterSummary.isNotBlank()) {
                 Text(log.afterSummary, style = MaterialTheme.typography.bodySmall, color = LocalHassaColors.current.textSecondary)
               }

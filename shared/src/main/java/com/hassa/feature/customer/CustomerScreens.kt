@@ -101,6 +101,7 @@ import com.hassa.shared.core.OrderStatus
 import com.hassa.shared.core.PaymentMethod
 import com.hassa.shared.core.ThemeModePreference
 import com.hassa.shared.core.UiState
+import com.hassa.shared.core.formatTicketStatus
 import com.hassa.shared.designsystem.BadgeTone
 import com.hassa.shared.designsystem.HassaAdaptiveScaffold
 import com.hassa.shared.designsystem.HassaCard
@@ -200,7 +201,7 @@ fun CustomerAppRoot(
     else -> when (selectedTab) {
       "home" -> if (isAr) "هسّه | نينوى" else "HASSA | Nineveh"
       "categories" -> if (isAr) "التصنيفات والأسواق" else "Categories"
-      "custom" -> "HASSA Custom Request"
+      "custom" -> if (isAr) "هسّه | طلب خاص" else "HASSA Custom Request"
       "orders" -> if (isAr) "الطلبات والتتبع" else "My Orders"
       else -> if (isAr) "الملف الشخصي والإعدادات" else "Profile & Settings"
     }
@@ -765,7 +766,7 @@ private fun CustomerCustomRequestTab(
     item {
       HassaCard {
         Text(
-          text = "HASSA Custom Request — اطلب أي غرض قانوني",
+          text = if (isAr) "طلب هسّه الخاص — اطلب أي غرض تحتاجه" else "HASSA Custom Request",
           style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
         )
         Spacer(Modifier.height(4.dp))
@@ -1216,7 +1217,7 @@ private fun CustomerAccountTab(
         Spacer(Modifier.height(HassaSpacing.md))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           HassaSecondaryButton(
-            text = "الوضع: ${themeMode.name}",
+            text = if (isAr) "المظهر: ${themeMode.label(isAr)}" else "Theme: ${themeMode.label(isAr)}",
             icon = Icons.Default.DarkMode,
             onClick = onCycleThemeMode,
             modifier = Modifier.weight(1f),
@@ -1249,7 +1250,7 @@ private fun CustomerAccountTab(
 
     item {
       HassaCard {
-        Text("العناوين المحفوظة والموقع الجغرافي", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+        Text("العناوين المحفوظة وموقع التوصيل", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
         Spacer(Modifier.height(HassaSpacing.sm))
         HassaTextField(value = addrLabel, onValueChange = { addrLabel = it }, label = "تسمية العنوان")
         Spacer(Modifier.height(HassaSpacing.sm))
@@ -1259,7 +1260,11 @@ private fun CustomerAccountTab(
         Spacer(Modifier.height(HassaSpacing.sm))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           HassaSecondaryButton(
-            text = if (gpsCoords == null) "تحديد GPS" else "تم التقاط الموقع ✓",
+            text = if (gpsCoords == null) {
+              if (isAr) "تحديد موقعي الحالي" else "Pin My Location"
+            } else {
+              if (isAr) "تم حفظ الموقع ✓" else "Location Pinned ✓"
+            },
             icon = Icons.Default.MyLocation,
             onClick = {
               if (HassaLocationHelper.hasLocationPermission(context)) {
@@ -1316,7 +1321,7 @@ private fun CustomerAccountTab(
         if (ticketsState is UiState.Success && ticketsState.data.isNotEmpty()) {
           Spacer(Modifier.height(HassaSpacing.md))
           ticketsState.data.forEach { t ->
-            Text("• ${t.subject} — [${t.status}]", style = MaterialTheme.typography.bodySmall)
+            Text("• ${t.subject} — ${formatTicketStatus(t.status, isAr)}", style = MaterialTheme.typography.bodySmall)
           }
         }
       }

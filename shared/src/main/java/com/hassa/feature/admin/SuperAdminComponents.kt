@@ -102,9 +102,9 @@ fun StaffEditorDialog(
         HassaTextField(
           value = uid,
           onValueChange = { uid = it },
-          label = "معرّف Firebase UID",
+          label = "رمز حساب الموظف",
           enabled = existing == null,
-          placeholder = "أدخل UID الخاص بحساب Google للموظف",
+          placeholder = "أدخل رمز الحساب المعتمد للموظف",
           testTag = "staff_uid_input",
         )
         HassaTextField(
@@ -120,7 +120,7 @@ fun StaffEditorDialog(
           label = "الاسم الكامل",
           testTag = "staff_name_input",
         )
-        Text("الدور الوظيفي (RBAC)", style = MaterialTheme.typography.labelLarge)
+        Text("الدور الوظيفي", style = MaterialTheme.typography.labelLarge)
         FlowRow(
           horizontalArrangement = Arrangement.spacedBy(6.dp),
           verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -290,7 +290,7 @@ fun ZoneEditorDialog(
         HassaTextField(
           value = zoneId,
           onValueChange = { zoneId = it },
-          label = "معرّف المنطقة (إنجليزي بدون مسافات)",
+          label = "رمز المنطقة المختصر",
           enabled = existing == null && currentConfig == null,
           placeholder = "مثال: hammam_al_alil",
         )
@@ -376,7 +376,7 @@ fun CreateSettlementDialog(
         modifier = Modifier.verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(HassaSpacing.sm),
       ) {
-        HassaTextField(value = targetUid, onValueChange = { targetUid = it }, label = "معرّف المستفيد UID")
+        HassaTextField(value = targetUid, onValueChange = { targetUid = it }, label = "رمز حساب المستفيد")
         HassaTextField(value = targetName, onValueChange = { targetName = it }, label = "اسم الكابتن أو التاجر")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           FilterChip(
@@ -455,14 +455,14 @@ fun SuperAdminControlSection(
       Icon(Icons.Default.AdminPanelSettings, contentDescription = null, tint = colors.secondaryTextAccessible)
       Spacer(Modifier.width(8.dp))
       Text(
-        text = "غرفة قيادة السوبر أدمن (Super Admin)",
+        text = "إعدادات هسّه المركزية",
         style = MaterialTheme.typography.titleLarge,
         fontWeight = FontWeight.Bold,
       )
     }
     Spacer(Modifier.height(HassaSpacing.sm))
     HassaStatusBadge(
-      text = if (serviceEnabled) "تشغيل المنصة: نشط في نينوى" else "تحذير: وضع الصيانة / الإيقاف الطارئ",
+      text = if (serviceEnabled) "تشغيل المنصة: نشط في نينوى" else "تحذير: وضع الصيانة / الإيقاف المؤقت",
       tone = if (serviceEnabled) BadgeTone.SUCCESS else BadgeTone.ERROR,
     )
     Spacer(Modifier.height(HassaSpacing.md))
@@ -473,8 +473,8 @@ fun SuperAdminControlSection(
       verticalAlignment = Alignment.CenterVertically,
     ) {
       Column(modifier = Modifier.weight(1f)) {
-        Text("مفتاح الطوارئ العام (Kill-Switch)", style = MaterialTheme.typography.titleMedium)
-        Text("إيقاف أو تشغيل استقبال الطلبات عبر كافة تطبيقات هسّه", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+        Text("إيقاف أو تشغيل الخدمة في نينوى", style = MaterialTheme.typography.titleMedium)
+        Text("إيقاف أو تشغيل استقبال الطلبات عبر جميع خدمات هسّه", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
       }
       Switch(
         checked = serviceEnabled,
@@ -494,7 +494,7 @@ fun SuperAdminControlSection(
       value = maintenanceMsg,
       onValueChange = { maintenanceMsg = it },
       label = "رسالة وضع الصيانة للزبائن",
-      placeholder = "مثال: نقوم بتحديث خوادم هسّه في نينوى وسنعود خلال دقائق",
+      placeholder = "مثال: نقوم بتحديث خدمات هسّه في نينوى وسنعود خلال دقائق",
     )
     Spacer(Modifier.height(HassaSpacing.sm))
     Row(horizontalArrangement = Arrangement.spacedBy(HassaSpacing.sm)) {
@@ -525,7 +525,7 @@ fun SuperAdminControlSection(
     }
     Spacer(Modifier.height(HassaSpacing.lg))
     HassaPrimaryButton(
-      text = "حفظ وتطبيق إعدادات السوبر أدمن",
+      text = "حفظ إعدادات المنصة",
       icon = Icons.Default.GppGood,
       loading = isBusy,
       modifier = Modifier.fillMaxWidth(),

@@ -696,7 +696,7 @@ fun HassaAdaptiveScaffold(
         Column(modifier = Modifier.weight(1f).fillMaxSize()) {
           HassaOfflineBanner(
             visible = !isOnline,
-            text = "لا يوجد اتصال بالإنترنت — يتم عرض البيانات المخزنة مؤقتاً",
+            text = "لا يوجد اتصال بالإنترنت حالياً",
           )
           Box(
             modifier = Modifier

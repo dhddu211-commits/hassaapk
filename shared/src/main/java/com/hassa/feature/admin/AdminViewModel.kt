@@ -7,6 +7,8 @@ import com.hassa.shared.core.HassaRbacEngine
 import com.hassa.shared.core.HassaRole
 import com.hassa.shared.core.OrderStatus
 import com.hassa.shared.core.UiState
+import com.hassa.shared.core.formatSettlementStatus
+import com.hassa.shared.core.formatTicketStatus
 import com.hassa.shared.core.unwrapFirestoreMessage
 import com.hassa.shared.models.AdminMember
 import com.hassa.shared.models.AuditLogEntry
@@ -97,7 +99,7 @@ class AdminViewModel(
 
   val auditLogsState: StateFlow<UiState<List<AuditLogEntry>>> = repository.observeAuditLogsForStaff()
     .map<List<AuditLogEntry>, UiState<List<AuditLogEntry>>> { UiState.Success(it) }
-    .catch { emit(UiState.Error(it.unwrapFirestoreMessage("تعذر تحميل سجل التدقيق"))) }
+    .catch { emit(UiState.Error(it.unwrapFirestoreMessage("تعذر تحميل سجل العمليات"))) }
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UiState.Loading)
 
   val platformConfigState: StateFlow<PlatformSettings?> = repository.observePlatformConfig()
@@ -116,7 +118,7 @@ class AdminViewModel(
   }
 
   fun initializeSuperAdminOnce() {
-    runAction("تم تفعيل حساب السوبر أدمن وتهيئة مناطق نينوى السبعة") {
+    runAction("تم تفعيل حساب الإدارة وتجهيز مناطق نينوى") {
       repository.initializeSuperAdminOnce()
     }
   }
@@ -176,7 +178,7 @@ class AdminViewModel(
   }
 
   fun updateSettlementStatus(settlementId: String, status: String) {
-    runAction("تم تحديث حالة التسوية ($status)") {
+    runAction("تم تحديث حالة التسوية (${formatSettlementStatus(status, true)})") {
       repository.updateSettlementStatus(settlementId, status)
     }
   }
@@ -196,7 +198,7 @@ class AdminViewModel(
   }
 
   fun resolveSupportTicket(ticketId: String, status: String, resolutionNote: String) {
-    runAction("تم تحديث تذكرة الدعم ($status)") {
+    runAction("تم تحديث تذكرة الدعم (${formatTicketStatus(status, true)})") {
       repository.resolveSupportTicket(ticketId, status, resolutionNote)
     }
   }
@@ -211,7 +213,7 @@ class AdminViewModel(
     commissionPercent: Double,
     captainSharePercent: Double,
   ) {
-    runAction("تم تحديث إعدادات المنصة والأمان الشاملة") {
+    runAction("تم تحديث إعدادات المنصة") {
       repository.updatePlatformSettings(
         serviceEnabled = serviceEnabled,
         maintenanceMessageAr = maintenanceMessageAr,

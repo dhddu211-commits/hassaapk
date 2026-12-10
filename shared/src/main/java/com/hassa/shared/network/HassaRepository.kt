@@ -52,7 +52,7 @@ class HassaRepository(
 
   private fun requireUserId(): String {
     return auth.currentUser?.uid
-      ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
+      ?: throw IllegalStateException("يرجى تسجيل الدخول أولاً")
   }
 
   private fun currentEmail(): String = auth.currentUser?.email.orEmpty()
@@ -189,7 +189,7 @@ class HassaRepository(
   suspend fun saveZone(zoneId: String, nameAr: String, nameEn: String, deliveryFeeIqd: Long, perKmFeeIqd: Long, active: Boolean, launchZone: Boolean): Result<Unit> {
     return try {
       val uid = requireUserId()
-      require(HassaValidation.isValidId(zoneId)) { "معرّف المنطقة غير صالح" }
+      require(HassaValidation.isValidId(zoneId)) { "رمز المنطقة غير صالح" }
       val docRef = db.collection("zones").document(zoneId)
       val snap = docRef.get().await()
       if (snap.exists()) {
@@ -222,7 +222,7 @@ class HassaRepository(
         action = "UPSERT_ZONE",
         targetCollection = "zones",
         targetId = zoneId,
-        afterSummary = "$nameAr | fee=$deliveryFeeIqd | active=$active",
+        afterSummary = "$nameAr — أجرة التوصيل: $deliveryFeeIqd د.ع",
       )
       Result.success(Unit)
     } catch (e: CancellationException) {
@@ -328,7 +328,7 @@ class HassaRepository(
         updateMap["commissionPercent"] = commissionPercent
       }
       db.collection("merchants").document(merchantId).update(updateMap).await()
-      writeAuditLog(uid, "ADMIN", "UPDATE_MERCHANT_STATUS", "merchants", merchantId, afterSummary = status.name)
+      writeAuditLog(uid, "ADMIN", "UPDATE_MERCHANT_STATUS", "merchants", merchantId, afterSummary = status.labelAr)
       Result.success(Unit)
     } catch (e: CancellationException) {
       throw e
@@ -650,7 +650,7 @@ class HassaRepository(
           "updatedAt" to FieldValue.serverTimestamp(),
         ),
       ).await()
-      writeAuditLog(uid, "ADMIN", "QUOTE_CUSTOM_REQUEST", "custom_requests", requestId, afterSummary = "price=$priceIqd fee=$deliveryFeeIqd")
+      writeAuditLog(uid, "ADMIN", "QUOTE_CUSTOM_REQUEST", "custom_requests", requestId, afterSummary = "السعر: $priceIqd د.ع • التوصيل: $deliveryFeeIqd د.ع")
       Result.success(Unit)
     } catch (e: CancellationException) {
       throw e
@@ -740,7 +740,7 @@ class HassaRepository(
           "updatedAt" to FieldValue.serverTimestamp(),
         ),
       ).await()
-      writeAuditLog(uid, "ADMIN", "UPDATE_CAPTAIN_APPROVAL", "captains", captainUid, afterSummary = "${status.name}/veh=$vehicleApproved")
+      writeAuditLog(uid, "ADMIN", "UPDATE_CAPTAIN_APPROVAL", "captains", captainUid, afterSummary = status.labelAr)
       Result.success(Unit)
     } catch (e: CancellationException) {
       throw e
@@ -800,7 +800,7 @@ class HassaRepository(
           "updatedAt" to FieldValue.serverTimestamp(),
         ),
       ).await()
-      writeAuditLog(uid, "SUPPORT_AGENT", "RESOLVE_TICKET", "support_tickets", ticketId, afterSummary = status)
+      writeAuditLog(uid, "SUPPORT_AGENT", "RESOLVE_TICKET", "support_tickets", ticketId, afterSummary = "تمت المعالجة")
       Result.success(Unit)
     } catch (e: CancellationException) {
       throw e
@@ -842,7 +842,7 @@ class HassaRepository(
           processedByUid = uid,
         ).toCreateMap(),
       ).await()
-      writeAuditLog(uid, "FINANCE_MANAGER", "CREATE_SETTLEMENT", "settlements", docRef.id, afterSummary = "net=$net")
+      writeAuditLog(uid, "FINANCE_MANAGER", "CREATE_SETTLEMENT", "settlements", docRef.id, afterSummary = "الصافي: $net د.ع")
       Result.success(Unit)
     } catch (e: CancellationException) {
       throw e
@@ -905,7 +905,7 @@ class HassaRepository(
       val uid = requireUserId()
       val email = currentEmail()
       require(email.equals(HassaRbacEngine.BOOTSTRAP_SUPER_ADMIN_EMAIL, ignoreCase = true)) {
-        "التهيئة الأولى للسوبر أدمن محصورة بالحساب الموثق المالك للنظام"
+        "تفعيل الإدارة الأولى محصور بحساب المالك المعتمد"
       }
       val adminRef = db.collection("admins").document(uid)
       if (!adminRef.get().await().exists()) {
@@ -923,7 +923,7 @@ class HassaRepository(
         adminRef.set(superAdmin.toCreateMap()).await()
       }
       seedDefaultZonesAndPlatform(uid, email)
-      writeAuditLog(uid, "SUPER_ADMIN", "INITIALIZE_SUPER_ADMIN_AND_ECOSYSTEM", "admins", uid, afterSummary = "Bootstrapped Nineveh Zones + Super Admin")
+      writeAuditLog(uid, "SUPER_ADMIN", "INITIALIZE_SUPER_ADMIN_AND_ECOSYSTEM", "admins", uid, afterSummary = "تم تفعيل إدارة هسّه ومناطق نينوى")
       Result.success(Unit)
     } catch (e: CancellationException) {
       throw e
@@ -944,8 +944,8 @@ class HassaRepository(
   ): Result<Unit> {
     return try {
       val actorUid = requireUserId()
-      require(HassaValidation.isValidId(targetUid)) { "معرّف الموظف غير صالح" }
-      require(role != HassaRole.SUPER_ADMIN) { "لا يمكن إنشاء حساب Super Admin إضافي من لوحة الموظفين" }
+      require(HassaValidation.isValidId(targetUid)) { "رمز الموظف غير صالح" }
+      require(role != HassaRole.SUPER_ADMIN) { "لا يمكن إضافة حساب مدير عام إضافي من هنا" }
       val docRef = db.collection("admins").document(targetUid)
       val snap = docRef.get().await()
       if (snap.exists()) {
@@ -975,7 +975,7 @@ class HassaRepository(
           ).toCreateMap(),
         ).await()
       }
-      writeAuditLog(actorUid, "SUPER_ADMIN", "UPSERT_STAFF_ACCOUNT", "admins", targetUid, afterSummary = "role=${role.name}, active=$active")
+      writeAuditLog(actorUid, "SUPER_ADMIN", "UPSERT_STAFF_ACCOUNT", "admins", targetUid, afterSummary = "${role.labelAr} • ${if (active) "نشط" else "مجمّد"}")
       Result.success(Unit)
     } catch (e: CancellationException) {
       throw e
@@ -1012,7 +1012,7 @@ class HassaRepository(
         "updatedAt" to FieldValue.serverTimestamp(),
       )
       db.collection("platform_config").document("global").set(payload).await()
-      writeAuditLog(uid, "SUPER_ADMIN", "UPDATE_PLATFORM_CONFIG", "platform_config", "global", afterSummary = "serviceEnabled=$serviceEnabled, comm=$commissionPercent%")
+      writeAuditLog(uid, "SUPER_ADMIN", "UPDATE_PLATFORM_CONFIG", "platform_config", "global", afterSummary = "${if (serviceEnabled) "الخدمة نشطة" else "وضع الصيانة"} • العمولة: $commissionPercent%")
       Result.success(Unit)
     } catch (e: CancellationException) {
       throw e
