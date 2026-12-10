@@ -2,6 +2,7 @@ package com.hassa.shared.authentication
 
 import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.util.Log
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -56,12 +57,18 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialProviderConfigurationException
+import androidx.credentials.exceptions.GetCredentialUnsupportedException
+import androidx.credentials.exceptions.NoCredentialException
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseNetworkException
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
@@ -74,6 +81,7 @@ import com.hassa.shared.designsystem.HassaPalette
 import com.hassa.shared.designsystem.HassaSpacing
 import com.hassa.shared.designsystem.HassaStatusBadge
 import com.hassa.shared.designsystem.LocalHassaColors
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.awaitClose
@@ -82,6 +90,51 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+
+tailrec fun Context.findActivity(): Activity? = when (this) {
+  is Activity -> this
+  is ContextWrapper -> baseContext.findActivity()
+  else -> null
+}
+
+fun mapAuthExceptionMessage(error: Throwable, isAr: Boolean): String = when (error) {
+  is NoCredentialException -> if (isAr) {
+    "لا يوجد حساب متاح على هذا الجهاز حالياً، يرجى إضافة حساب من إعدادات الجهاز ثم المحاولة مجدداً"
+  } else {
+    "No account is available on this device. Please add an account in device settings and try again."
+  }
+
+  is GetCredentialProviderConfigurationException,
+  is GetCredentialUnsupportedException -> if (isAr) {
+    "خدمة تسجيل الدخول غير متوفرة حالياً على هذا الجهاز، يرجى تحديث خدمات الجهاز والمحاولة مجدداً"
+  } else {
+    "Sign-in service is unavailable on this device. Please update device services and try again."
+  }
+
+  is GoogleIdTokenParsingException -> if (isAr) {
+    "تعذر التحقق من بيانات الحساب، يرجى المحاولة مرة أخرى"
+  } else {
+    "Unable to verify account credentials, please try again."
+  }
+
+  is FirebaseNetworkException -> if (isAr) {
+    "تعذر الاتصال بالشبكة، يرجى التأكد من اتصال الإنترنت والمحاولة مجدداً"
+  } else {
+    "Network unavailable. Please check your internet connection and try again."
+  }
+
+  is FirebaseAuthException -> if (isAr) {
+    "تعذر إتمام التحقق من الحساب، يرجى المحاولة مرة أخرى"
+  } else {
+    "Account verification failed, please try again."
+  }
+
+  else -> if (isAr) {
+    "تعذر تسجيل الدخول، يرجى المحاولة مرة أخرى"
+  } else {
+    "Sign-in failed, please try again."
+  }
+}
 
 fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
   val listener = FirebaseAuth.AuthStateListener { auth ->
@@ -107,6 +160,7 @@ fun attemptAutoSignIn(
     onUnauthenticated()
     return
   }
+  val credentialContext = context.findActivity() ?: context
   val googleIdOption = GetGoogleIdOption.Builder()
     .setFilterByAuthorizedAccounts(true)
     .setServerClientId(webClientId)
@@ -117,7 +171,7 @@ fun attemptAutoSignIn(
     .build()
   scope.launch {
     try {
-      val cred = credentialManager.getCredential(context, request).credential
+      val cred = credentialManager.getCredential(credentialContext, request).credential
       if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
         val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
         Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
@@ -125,11 +179,21 @@ fun attemptAutoSignIn(
       } else {
         onUnauthenticated()
       }
-    } catch (_: Exception) {
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Log.d("Auth", "Silent auto sign-in skipped: ${e::class.java.simpleName}: ${e.message}")
       onUnauthenticated()
     }
   }
 }
+
+fun validateWebClientIdError(webClientId: String, isAr: Boolean): String? =
+  if (webClientId.isBlank()) {
+    if (isAr) "تعذر تهيئة تسجيل الدخول حالياً" else "Sign-in is not configured yet"
+  } else {
+    null
+  }
 
 fun onGoogleSignInClicked(
   context: Context,
@@ -139,34 +203,35 @@ fun onGoogleSignInClicked(
   onAuthError: (String) -> Unit,
   scope: CoroutineScope,
   onAuthCancelled: () -> Unit = {},
+  isAr: Boolean = true,
 ) {
-  if (webClientId.isBlank()) {
-    onAuthError("تعذر تهيئة تسجيل الدخول حالياً")
+  validateWebClientIdError(webClientId, isAr)?.let { errorMsg ->
+    onAuthError(errorMsg)
     return
   }
+  val credentialContext = context.findActivity() ?: context
   val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = webClientId).build()
   val request = GetCredentialRequest.Builder().addCredentialOption(signInOption).build()
   scope.launch {
     try {
-      val activity = context as? Activity
-      val cred = if (activity != null) {
-        credentialManager.getCredential(activity, request).credential
-      } else {
-        credentialManager.getCredential(context, request).credential
-      }
+      val cred = credentialManager.getCredential(credentialContext, request).credential
       if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
         val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
         Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
         onAuthSuccess()
       } else {
-        onAuthError("تعذر إتمام تسجيل الدخول، حاول مرة أخرى")
+        onAuthError(
+          if (isAr) "تعذر إتمام تسجيل الدخول، حاول مرة أخرى" else "Unable to complete sign-in, please try again",
+        )
       }
+    } catch (e: CancellationException) {
+      throw e
     } catch (e: GetCredentialCancellationException) {
       Log.w("Auth", "Sign-In flow cancelled or dismissed: ${e.message}", e)
       onAuthCancelled()
     } catch (e: Exception) {
-      Log.e("Auth", "Sign-In failed", e)
-      onAuthError("تعذر تسجيل الدخول، يرجى المحاولة مرة أخرى")
+      Log.e("Auth", "Sign-In failed (${e::class.java.simpleName}): ${e.message}", e)
+      onAuthError(mapAuthExceptionMessage(e, isAr))
     }
   }
 }
@@ -199,8 +264,9 @@ fun HassaAuthScreen(
   onAuthSuccess: () -> Unit,
 ) {
   val context = LocalContext.current
+  val credentialContext = remember(context) { context.findActivity() ?: context }
   val scope = rememberCoroutineScope()
-  val credentialManager = remember(context) { CredentialManager.create(context) }
+  val credentialManager = remember(credentialContext) { CredentialManager.create(credentialContext) }
   var isLoading by remember { mutableStateOf(false) }
   var errorMessage by remember { mutableStateOf<String?>(null) }
   val colors = LocalHassaColors.current
@@ -307,7 +373,7 @@ fun HassaAuthScreen(
             errorMessage = null
             isLoading = true
             onGoogleSignInClicked(
-              context = context,
+              context = credentialContext,
               webClientId = webClientId,
               credentialManager = credentialManager,
               onAuthSuccess = {
@@ -320,6 +386,7 @@ fun HassaAuthScreen(
               },
               scope = scope,
               onAuthCancelled = { isLoading = false },
+              isAr = isAr,
             )
           },
           enabled = !isLoading,

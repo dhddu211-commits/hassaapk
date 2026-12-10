@@ -78,13 +78,14 @@ fun HassaStandaloneAppEntry(
     .collectAsStateWithLifecycle(initialValue = auth.currentUser)
 
   val scope = rememberCoroutineScope()
-  val credentialManager = remember(context) { CredentialManager.create(context) }
+  val credentialContext = remember(context) { context.findActivity() ?: context }
+  val credentialManager = remember(credentialContext) { CredentialManager.create(credentialContext) }
   var isCheckingAuth by remember { mutableStateOf(auth.currentUser == null) }
 
   LaunchedEffect(Unit) {
     if (auth.currentUser == null) {
       attemptAutoSignIn(
-        context = context,
+        context = credentialContext,
         webClientId = webClientId,
         credentialManager = credentialManager,
         onAuthSuccess = { isCheckingAuth = false },
@@ -113,7 +114,7 @@ fun HassaStandaloneAppEntry(
   HassaTheme(themeMode = themeMode, language = language) {
     val user = currentUser
     when {
-      isCheckingAuth -> {
+      isCheckingAuth && user == null -> {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
           CircularProgressIndicator(color = HassaPalette.PrimaryYellow)
         }

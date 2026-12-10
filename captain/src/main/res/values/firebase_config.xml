@@ -1,9 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="hassa_firebase_project_id" translatable="false">gen-lang-client-0983548192</string>
-    <string name="hassa_firebase_app_id" translatable="false">1:86834033815:android:b62cf66801eeef50ed65d2</string>
+    <string name="hassa_firebase_app_id" translatable="false">1:86834033815:android:20f4b8e3890ea58ded65d2</string>
     <string name="hassa_firebase_api_key" translatable="false">AIzaSyBZpMSnzo2TnXYcS0k3VEglrF27Odg76j0</string>
     <string name="hassa_firebase_storage_bucket" translatable="false">gen-lang-client-0983548192.firebasestorage.app</string>
-    <string name="default_web_client_id" translatable="false">86834033815-l1dmk0ah74t1dm1csiqeaep72pqrfe1v.apps.googleusercontent.com</string>
     <string name="firestore_database_id" translatable="false">ai-studio-android-hassa-c7c4505d-2d8c-4a70-949e-6459ee32e947</string>
 </resources>

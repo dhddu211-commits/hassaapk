@@ -73,6 +73,7 @@ import com.hassa.shared.R as SharedR
 import com.hassa.shared.authentication.HassaAuthScreen
 import com.hassa.shared.authentication.attemptAutoSignIn
 import com.hassa.shared.authentication.authStateFlow
+import com.hassa.shared.authentication.findActivity
 import com.hassa.shared.authentication.signOut
 import com.hassa.shared.core.AppLanguage
 import com.hassa.shared.core.HassaAppTarget
@@ -118,14 +119,15 @@ private fun HassaPortalRoot() {
     .collectAsStateWithLifecycle(initialValue = auth.currentUser)
 
   val scope = rememberCoroutineScope()
-  val credentialManager = remember(context) { CredentialManager.create(context) }
+  val credentialContext = remember(context) { context.findActivity() ?: context }
+  val credentialManager = remember(credentialContext) { CredentialManager.create(credentialContext) }
   var isCheckingAuth by remember { mutableStateOf(auth.currentUser == null) }
   var activeAppTargetName by rememberSaveable { mutableStateOf<String?>(null) }
 
   LaunchedEffect(Unit) {
     if (auth.currentUser == null) {
       attemptAutoSignIn(
-        context = context,
+        context = credentialContext,
         webClientId = webClientId,
         credentialManager = credentialManager,
         onAuthSuccess = { isCheckingAuth = false },
@@ -154,7 +156,7 @@ private fun HassaPortalRoot() {
   HassaTheme(themeMode = themeMode, language = language) {
     val user = currentUser
     when {
-      isCheckingAuth -> {
+      isCheckingAuth && user == null -> {
         Box(
           modifier = Modifier.fillMaxSize().background(LocalHassaColors.current.background),
           contentAlignment = Alignment.Center,
