@@ -15,12 +15,14 @@ import com.hassa.shared.models.SettlementRecord
 import com.hassa.shared.models.SupportTicket
 import com.hassa.shared.network.HassaRepository
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -30,8 +32,17 @@ class CaptainViewModel(
   private val currentUserId: String,
 ) : ViewModel() {
 
-  private fun <T> Flow<T>.toUiStateFlow(tag: String, fallback: String): StateFlow<UiState<T>> =
-    map<T, UiState<T>> { UiState.Success(it) }
+  private val refreshTrigger = MutableStateFlow(0)
+
+  private fun <T> observeWithRetry(
+    tag: String,
+    fallback: String,
+    source: () -> Flow<T>,
+  ): StateFlow<UiState<T>> =
+    @OptIn(ExperimentalCoroutinesApi::class)
+    refreshTrigger
+      .flatMapLatest { source() }
+      .map<T, UiState<T>> { UiState.Success(it) }
       .catch { error ->
         val firestoreError = generateSequence(error) { it.cause }
           .filterIsInstance<FirebaseFirestoreException>()
@@ -43,24 +54,29 @@ class CaptainViewModel(
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
   val captainProfileState: StateFlow<UiState<CaptainProfile?>> =
-    repository.observeCaptainProfile(currentUserId)
-      .toUiStateFlow("captain_profile", "تعذر تحميل ملف الكابتن")
+    observeWithRetry("captain_profile", "تعذر تحميل ملف الكابتن") {
+      repository.observeCaptainProfile(currentUserId)
+    }
 
   val openDispatchOrders: StateFlow<UiState<List<HassaOrder>>> =
-    repository.observeOpenDispatchOrders()
-      .toUiStateFlow("open_dispatch", "تعذر تحميل الطلبات المتاحة")
+    observeWithRetry("open_dispatch", "تعذر تحميل الطلبات المتاحة") {
+      repository.observeOpenDispatchOrders()
+    }
 
   val myOrdersState: StateFlow<UiState<List<HassaOrder>>> =
-    repository.observeCaptainAssignedOrders(currentUserId)
-      .toUiStateFlow("my_orders", "تعذر تحميل طلباتك")
+    observeWithRetry("my_orders", "تعذر تحميل طلباتك") {
+      repository.observeCaptainAssignedOrders(currentUserId)
+    }
 
   val settlementsState: StateFlow<UiState<List<SettlementRecord>>> =
-    repository.observeMySettlements(currentUserId)
-      .toUiStateFlow("settlements", "تعذر تحميل المستحقات")
+    observeWithRetry("settlements", "تعذر تحميل المستحقات") {
+      repository.observeMySettlements(currentUserId)
+    }
 
   val ticketsState: StateFlow<UiState<List<SupportTicket>>> =
-    repository.observeMySupportTickets(currentUserId)
-      .toUiStateFlow("tickets", "تعذر تحميل الشكاوى")
+    observeWithRetry("tickets", "تعذر تحميل الشكاوى") {
+      repository.observeMySupportTickets(currentUserId)
+    }
 
   private val _actionMessage = MutableStateFlow<String?>(null)
   val actionMessage: StateFlow<String?> = _actionMessage.asStateFlow()
@@ -72,6 +88,10 @@ class CaptainViewModel(
     viewModelScope.launch {
       repository.ensureUserProfile("CAPTAIN")
     }
+  }
+
+  fun retry() {
+    refreshTrigger.value += 1
   }
 
   fun clearMessage() {
@@ -89,7 +109,7 @@ class CaptainViewModel(
       _isBusy.value = true
       repository.registerCaptain(fullName, phone, zone.id, vehicleType, vehiclePlate)
         .onSuccess { _actionMessage.value = "تم إرسال طلب تسجيل الكابتن والمركبة للمراجعة" }
-        .onFailure { _actionMessage.value = it.localizedMessage ?: "تعذر التسجيل" }
+        .onFailure { _actionMessage.value = it.unwrapFirestoreMessage("تعذر التسجيل") }
       _isBusy.value = false
     }
   }
@@ -100,7 +120,7 @@ class CaptainViewModel(
         .onSuccess {
           _actionMessage.value = if (available) "أنت متاح الآن لاستقبال الطلبات" else "تم التحويل إلى غير متاح وإيقاف مشاركة الموقع"
         }
-        .onFailure { _actionMessage.value = it.localizedMessage ?: "تعذر تحديث الحالة" }
+        .onFailure { _actionMessage.value = it.unwrapFirestoreMessage("تعذر تحديث الحالة") }
     }
   }
 
@@ -109,7 +129,7 @@ class CaptainViewModel(
       _isBusy.value = true
       repository.claimDispatchOrder(orderId)
         .onSuccess { _actionMessage.value = "تم استلام مهمة التوصيل بنجاح" }
-        .onFailure { _actionMessage.value = it.localizedMessage ?: "تعذر قبول الطلب" }
+        .onFailure { _actionMessage.value = it.unwrapFirestoreMessage("تعذر قبول الطلب") }
       _isBusy.value = false
     }
   }
@@ -119,7 +139,7 @@ class CaptainViewModel(
       _isBusy.value = true
       repository.advanceOrderStatusByCaptain(orderId, nextStatus)
         .onSuccess { _actionMessage.value = "تم تحديث الحالة إلى: ${nextStatus.labelAr}" }
-        .onFailure { _actionMessage.value = it.localizedMessage ?: "تعذر تحديث الحالة" }
+        .onFailure { _actionMessage.value = it.unwrapFirestoreMessage("تعذر تحديث الحالة") }
       _isBusy.value = false
     }
   }
@@ -128,7 +148,7 @@ class CaptainViewModel(
     viewModelScope.launch {
       repository.submitSupportTicket("CAPTAIN", orderId, subject, message)
         .onSuccess { _actionMessage.value = "تم إرسال تذكرة الدعم بنجاح" }
-        .onFailure { _actionMessage.value = it.localizedMessage ?: "تعذر إرسال التذكرة" }
+        .onFailure { _actionMessage.value = it.unwrapFirestoreMessage("تعذر إرسال التذكرة") }
     }
   }
 }

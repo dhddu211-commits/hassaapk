@@ -35,8 +35,17 @@ class MerchantViewModel(
   private val currentUserId: String,
 ) : ViewModel() {
 
-  private fun <T> Flow<T>.toUiStateFlow(tag: String, fallback: String): StateFlow<UiState<T>> =
-    map<T, UiState<T>> { UiState.Success(it) }
+  private val refreshTrigger = MutableStateFlow(0)
+
+  private fun <T> observeWithRetry(
+    tag: String,
+    fallback: String,
+    source: () -> Flow<T>,
+  ): StateFlow<UiState<T>> =
+    @OptIn(ExperimentalCoroutinesApi::class)
+    refreshTrigger
+      .flatMapLatest { source() }
+      .map<T, UiState<T>> { UiState.Success(it) }
       .catch { error ->
         val firestoreError = generateSequence(error) { it.cause }
           .filterIsInstance<FirebaseFirestoreException>()
@@ -48,8 +57,9 @@ class MerchantViewModel(
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
   val myStoresState: StateFlow<UiState<List<MerchantStore>>> =
-    repository.observeOwnerMerchants(currentUserId)
-      .toUiStateFlow("my_stores", "تعذر تحميل بيانات المتجر")
+    observeWithRetry("my_stores", "تعذر تحميل بيانات المتجر") {
+      repository.observeOwnerMerchants(currentUserId)
+    }
 
   @OptIn(ExperimentalCoroutinesApi::class)
   val productsState: StateFlow<UiState<List<ProductItem>>> = myStoresState
@@ -58,7 +68,16 @@ class MerchantViewModel(
       if (store == null) flowOf(emptyList())
       else repository.observeOwnerProducts(store.id, currentUserId)
     }
-    .toUiStateFlow("products", "تعذر تحميل المنتجات")
+    .map<List<ProductItem>, UiState<List<ProductItem>>> { UiState.Success(it) }
+    .catch { error ->
+      val firestoreError = generateSequence(error) { it.cause }
+        .filterIsInstance<FirebaseFirestoreException>()
+        .firstOrNull()
+      if (firestoreError == null && error is CancellationException) throw error
+      Log.w("MerchantVM", "products stream error", firestoreError ?: error)
+      emit(UiState.Error(error.unwrapFirestoreMessage("تعذر تحميل المنتجات")))
+    }
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
   @OptIn(ExperimentalCoroutinesApi::class)
   val offersState: StateFlow<UiState<List<MerchantOffer>>> = myStoresState
@@ -67,19 +86,31 @@ class MerchantViewModel(
       if (store == null) flowOf(emptyList())
       else repository.observeOwnerOffers(store.id, currentUserId)
     }
-    .toUiStateFlow("offers", "تعذر تحميل العروض")
+    .map<List<MerchantOffer>, UiState<List<MerchantOffer>>> { UiState.Success(it) }
+    .catch { error ->
+      val firestoreError = generateSequence(error) { it.cause }
+        .filterIsInstance<FirebaseFirestoreException>()
+        .firstOrNull()
+      if (firestoreError == null && error is CancellationException) throw error
+      Log.w("MerchantVM", "offers stream error", firestoreError ?: error)
+      emit(UiState.Error(error.unwrapFirestoreMessage("تعذر تحميل العروض")))
+    }
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
   val ordersState: StateFlow<UiState<List<HassaOrder>>> =
-    repository.observeMerchantOrders(currentUserId)
-      .toUiStateFlow("merchant_orders", "تعذر تحميل الطلبات الواردة")
+    observeWithRetry("merchant_orders", "تعذر تحميل الطلبات الواردة") {
+      repository.observeMerchantOrders(currentUserId)
+    }
 
   val settlementsState: StateFlow<UiState<List<SettlementRecord>>> =
-    repository.observeMySettlements(currentUserId)
-      .toUiStateFlow("settlements", "تعذر تحميل المستحقات")
+    observeWithRetry("settlements", "تعذر تحميل المستحقات") {
+      repository.observeMySettlements(currentUserId)
+    }
 
   val ticketsState: StateFlow<UiState<List<SupportTicket>>> =
-    repository.observeMySupportTickets(currentUserId)
-      .toUiStateFlow("tickets", "تعذر تحميل التذاكر")
+    observeWithRetry("tickets", "تعذر تحميل التذاكر") {
+      repository.observeMySupportTickets(currentUserId)
+    }
 
   private val _actionMessage = MutableStateFlow<String?>(null)
   val actionMessage: StateFlow<String?> = _actionMessage.asStateFlow()
@@ -91,6 +122,10 @@ class MerchantViewModel(
     viewModelScope.launch {
       repository.ensureUserProfile("MERCHANT")
     }
+  }
+
+  fun retry() {
+    refreshTrigger.value += 1
   }
 
   fun clearMessage() {
@@ -124,7 +159,7 @@ class MerchantViewModel(
       ).onSuccess {
         _actionMessage.value = "تم تسجيل متجرك وإرساله لاعتماد الإدارة"
       }.onFailure {
-        _actionMessage.value = it.localizedMessage ?: "تعذر تسجيل المتجر"
+        _actionMessage.value = it.unwrapFirestoreMessage("تعذر تسجيل المتجر")
       }
       _isBusy.value = false
     }
@@ -134,7 +169,7 @@ class MerchantViewModel(
     viewModelScope.launch {
       repository.updateMerchantOpenState(merchantId, openNow)
         .onSuccess { _actionMessage.value = if (openNow) "المتجر مفتوح الآن" else "تم إغلاق المتجر مؤقتاً" }
-        .onFailure { _actionMessage.value = it.localizedMessage ?: "تعذر تحديث حالة المتجر" }
+        .onFailure { _actionMessage.value = it.unwrapFirestoreMessage("تعذر تحديث حالة المتجر") }
     }
   }
 
@@ -154,7 +189,7 @@ class MerchantViewModel(
           available = true,
         ),
       ).onSuccess { _actionMessage.value = "تمت إضافة المنتج بنجاح" }
-        .onFailure { _actionMessage.value = it.localizedMessage ?: "تعذر إضافة المنتج" }
+        .onFailure { _actionMessage.value = it.unwrapFirestoreMessage("تعذر إضافة المنتج") }
       _isBusy.value = false
     }
   }
@@ -162,7 +197,7 @@ class MerchantViewModel(
   fun toggleProductAvailable(merchantId: String, productId: String, available: Boolean) {
     viewModelScope.launch {
       repository.toggleProductAvailability(merchantId, productId, available)
-        .onFailure { _actionMessage.value = it.localizedMessage ?: "تعذر التحديث" }
+        .onFailure { _actionMessage.value = it.unwrapFirestoreMessage("تعذر التحديث") }
     }
   }
 
@@ -170,7 +205,7 @@ class MerchantViewModel(
     viewModelScope.launch {
       repository.createOffer(merchantId, code, title, discountPercent, minOrderIqd)
         .onSuccess { _actionMessage.value = "تم إنشاء الكوبون بنجاح" }
-        .onFailure { _actionMessage.value = it.localizedMessage ?: "تعذر إنشاء العرض" }
+        .onFailure { _actionMessage.value = it.unwrapFirestoreMessage("تعذر إنشاء العرض") }
     }
   }
 
@@ -178,7 +213,7 @@ class MerchantViewModel(
     viewModelScope.launch {
       repository.updateOrderStatusByMerchant(orderId, status, openDispatch)
         .onSuccess { _actionMessage.value = "تم تحديث حالة الطلب: ${status.labelAr}" }
-        .onFailure { _actionMessage.value = it.localizedMessage ?: "تعذر تحديث الطلب" }
+        .onFailure { _actionMessage.value = it.unwrapFirestoreMessage("تعذر تحديث الطلب") }
     }
   }
 
@@ -186,7 +221,7 @@ class MerchantViewModel(
     viewModelScope.launch {
       repository.submitSupportTicket("MERCHANT", "", subject, message)
         .onSuccess { _actionMessage.value = "تم إرسال الرسالة للدعم" }
-        .onFailure { _actionMessage.value = it.localizedMessage ?: "تعذر الإرسال" }
+        .onFailure { _actionMessage.value = it.unwrapFirestoreMessage("تعذر الإرسال") }
     }
   }
 }

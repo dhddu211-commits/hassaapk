@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
@@ -42,6 +43,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -117,7 +119,7 @@ fun MerchantAppRoot(
   val actionMessage by vm.actionMessage.collectAsStateWithLifecycle()
   val isBusy by vm.isBusy.collectAsStateWithLifecycle()
 
-  var selectedTab by remember { mutableStateOf("orders") }
+  var selectedTab by rememberSaveable { mutableStateOf("orders") }
   var showAddProductDialog by remember { mutableStateOf(false) }
   var showAddOfferDialog by remember { mutableStateOf(false) }
   val snackbarHostState = remember { SnackbarHostState() }
@@ -176,53 +178,116 @@ fun MerchantAppRoot(
     },
     snackbarHost = { SnackbarHost(snackbarHostState) },
   ) { _ ->
-    when (val sState = storesState) {
-      is UiState.Loading -> HassaSkeletonList()
-      is UiState.Error -> HassaErrorState("تعذر تحميل المتجر", sState.message, {})
-      is UiState.Success -> {
-        val store = sState.data.firstOrNull()
-        if (store == null) {
-          MerchantOnboardingScreen(
-            isBusy = isBusy,
-            isAr = isAr,
-            onRegister = vm::registerStore,
-            onSignOut = onSignOut,
+    when (selectedTab) {
+      "orders" -> {
+        when (val sState = storesState) {
+          is UiState.Loading -> HassaSkeletonList()
+          is UiState.Error -> HassaErrorState(
+            title = if (isAr) "تعذر تحميل المتجر" else "Store Load Error",
+            message = sState.message,
+            onRetry = vm::retry,
+            modifier = Modifier.fillMaxSize(),
           )
-        } else {
-          when (selectedTab) {
-            "orders" -> MerchantOrdersTab(
-              store = store,
-              ordersState = ordersState,
-              isAr = isAr,
-              onToggleOpen = { vm.toggleStoreOpen(store.id, it) },
-              onUpdateOrder = vm::updateOrderLifecycle,
-            )
-            "products" -> MerchantProductsTab(
-              store = store,
-              productsState = productsState,
-              isAr = isAr,
-              onToggleProduct = { productId, avail -> vm.toggleProductAvailable(store.id, productId, avail) },
-              onAddProductClick = { showAddProductDialog = true },
-            )
-            "offers" -> MerchantOffersTab(
-              offersState = offersState,
-              isAr = isAr,
-              onAddOfferClick = { showAddOfferDialog = true },
-            )
-            else -> MerchantFinanceAndSettingsTab(
-              store = store,
-              ordersState = ordersState,
-              settlementsState = settlementsState,
-              themeMode = themeMode,
-              language = language,
-              onSubmitTicket = vm::submitSupportTicket,
-              onCycleThemeMode = onCycleThemeMode,
-              onToggleLanguage = onToggleLanguage,
-              onSignOut = onSignOut,
-            )
+          is UiState.Success -> {
+            val store = sState.data.firstOrNull()
+            if (store == null) {
+              MerchantOnboardingScreen(
+                isBusy = isBusy,
+                isAr = isAr,
+                onRegister = vm::registerStore,
+                onSignOut = onSignOut,
+              )
+            } else {
+              MerchantOrdersTab(
+                store = store,
+                ordersState = ordersState,
+                isAr = isAr,
+                onToggleOpen = { vm.toggleStoreOpen(store.id, it) },
+                onUpdateOrder = vm::updateOrderLifecycle,
+                onRetry = vm::retry,
+              )
+            }
           }
         }
       }
+
+      "products" -> {
+        when (val sState = storesState) {
+          is UiState.Loading -> HassaSkeletonList()
+          is UiState.Error -> HassaErrorState(
+            title = if (isAr) "تعذر تحميل المتجر" else "Store Load Error",
+            message = sState.message,
+            onRetry = vm::retry,
+            modifier = Modifier.fillMaxSize(),
+          )
+          is UiState.Success -> {
+            val store = sState.data.firstOrNull()
+            if (store == null) {
+              HassaEmptyState(
+                title = if (isAr) "سجّل متجرك أولاً" else "Register Your Store First",
+                message = if (isAr) "أكمل بيانات متجرك من تبويب الطلبات لتتمكن من إضافة المنتجات وإدارتها." else "Complete store registration on the Orders tab before adding products.",
+                ctaText = if (isAr) "تسجيل المتجر الآن" else "Register Store",
+                onCtaClick = { selectedTab = "orders" },
+                modifier = Modifier.fillMaxSize(),
+              )
+            } else {
+              MerchantProductsTab(
+                store = store,
+                productsState = productsState,
+                isAr = isAr,
+                onToggleProduct = { productId, avail -> vm.toggleProductAvailable(store.id, productId, avail) },
+                onAddProductClick = { showAddProductDialog = true },
+                onRetry = vm::retry,
+              )
+            }
+          }
+        }
+      }
+
+      "offers" -> {
+        when (val sState = storesState) {
+          is UiState.Loading -> HassaSkeletonList()
+          is UiState.Error -> HassaErrorState(
+            title = if (isAr) "تعذر تحميل المتجر" else "Store Load Error",
+            message = sState.message,
+            onRetry = vm::retry,
+            modifier = Modifier.fillMaxSize(),
+          )
+          is UiState.Success -> {
+            val store = sState.data.firstOrNull()
+            if (store == null) {
+              HassaEmptyState(
+                title = if (isAr) "سجّل متجرك أولاً" else "Register Your Store First",
+                message = if (isAr) "أكمل تسجيل متجرك أولاً لإنشاء العروض وكوبونات الخصم." else "Register your store first to launch promo codes and offers.",
+                ctaText = if (isAr) "تسجيل المتجر الآن" else "Register Store",
+                onCtaClick = { selectedTab = "orders" },
+                modifier = Modifier.fillMaxSize(),
+              )
+            } else {
+              MerchantOffersTab(
+                offersState = offersState,
+                isAr = isAr,
+                onAddOfferClick = { showAddOfferDialog = true },
+                onRetry = vm::retry,
+              )
+            }
+          }
+        }
+      }
+
+      else -> MerchantFinanceAndSettingsTab(
+        store = activeStore,
+        ordersState = ordersState,
+        settlementsState = settlementsState,
+        themeMode = themeMode,
+        language = language,
+        onGoRegister = { selectedTab = "orders" },
+        onSubmitTicket = vm::submitSupportTicket,
+        onCycleThemeMode = onCycleThemeMode,
+        onToggleLanguage = onToggleLanguage,
+        onSignOut = onSignOut,
+        onRetry = vm::retry,
+      )
     }
   }
 
@@ -265,6 +330,7 @@ private fun MerchantOnboardingScreen(
   var selectedZone by remember { mutableStateOf(NinevehZone.QAYYARAH) }
 
   LazyColumn(
+    modifier = Modifier.fillMaxSize(),
     contentPadding = PaddingValues(HassaSpacing.lg),
     verticalArrangement = Arrangement.spacedBy(HassaSpacing.md),
   ) {
@@ -321,11 +387,13 @@ private fun MerchantOrdersTab(
   isAr: Boolean,
   onToggleOpen: (Boolean) -> Unit,
   onUpdateOrder: (String, OrderStatus, Boolean) -> Unit,
+  onRetry: () -> Unit,
 ) {
   val colors = LocalHassaColors.current
   val approval = ApprovalStatus.fromRaw(store.approvalStatus)
 
   LazyColumn(
+    modifier = Modifier.fillMaxSize(),
     contentPadding = PaddingValues(HassaSpacing.lg),
     verticalArrangement = Arrangement.spacedBy(HassaSpacing.md),
   ) {
@@ -351,12 +419,12 @@ private fun MerchantOrdersTab(
 
     when (ordersState) {
       is UiState.Loading -> item { HassaSkeletonList(count = 2) }
-      is UiState.Error -> item { HassaErrorState("خطأ", ordersState.message, {}) }
+      is UiState.Error -> item { HassaErrorState("تعذر تحميل الطلبات", ordersState.message, onRetry = onRetry) }
       is UiState.Success -> {
         if (ordersState.data.isEmpty()) {
           item { HassaEmptyState("لا توجد طلبات واردة بعد", "تأكد من إضافة منتجاتك وتفعيل حالة المتجر مفتوح.") }
         } else {
-          items(ordersState.data, key = { it.id }) { order ->
+          itemsIndexed(ordersState.data, key = { idx, order -> order.id.ifBlank { "mord_$idx" } }) { _, order ->
             val st = OrderStatus.fromRaw(order.status)
             HassaCard {
               Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -407,10 +475,11 @@ private fun MerchantProductsTab(
   isAr: Boolean,
   onToggleProduct: (String, Boolean) -> Unit,
   onAddProductClick: () -> Unit,
+  onRetry: () -> Unit,
 ) {
   when (productsState) {
     is UiState.Loading -> HassaSkeletonList()
-    is UiState.Error -> HassaErrorState("خطأ", productsState.message, {})
+    is UiState.Error -> HassaErrorState("تعذر تحميل المنتجات", productsState.message, onRetry = onRetry, modifier = Modifier.fillMaxSize())
     is UiState.Success -> {
       if (productsState.data.isEmpty()) {
         HassaEmptyState(
@@ -418,13 +487,15 @@ private fun MerchantProductsTab(
           message = "أضف منتجات متجرك ليتمكن الزبائن من الطلب مباشرة.",
           ctaText = "إضافة أول منتج",
           onCtaClick = onAddProductClick,
+          modifier = Modifier.fillMaxSize(),
         )
       } else {
         LazyColumn(
+          modifier = Modifier.fillMaxSize(),
           contentPadding = PaddingValues(HassaSpacing.lg),
           verticalArrangement = Arrangement.spacedBy(HassaSpacing.md),
         ) {
-          items(productsState.data, key = { it.id }) { prod ->
+          itemsIndexed(productsState.data, key = { idx, prod -> prod.id.ifBlank { "prod_$idx" } }) { _, prod ->
             HassaCard {
               Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
@@ -449,10 +520,11 @@ private fun MerchantOffersTab(
   offersState: UiState<List<MerchantOffer>>,
   isAr: Boolean,
   onAddOfferClick: () -> Unit,
+  onRetry: () -> Unit,
 ) {
   when (offersState) {
     is UiState.Loading -> HassaSkeletonList()
-    is UiState.Error -> HassaErrorState("خطأ", offersState.message, {})
+    is UiState.Error -> HassaErrorState("تعذر تحميل العروض", offersState.message, onRetry = onRetry, modifier = Modifier.fillMaxSize())
     is UiState.Success -> {
       if (offersState.data.isEmpty()) {
         HassaEmptyState(
@@ -460,13 +532,15 @@ private fun MerchantOffersTab(
           message = "أنشئ كود خصم لزيادة مبيعات متجرك.",
           ctaText = "إنشاء كوبون",
           onCtaClick = onAddOfferClick,
+          modifier = Modifier.fillMaxSize(),
         )
       } else {
         LazyColumn(
+          modifier = Modifier.fillMaxSize(),
           contentPadding = PaddingValues(HassaSpacing.lg),
           verticalArrangement = Arrangement.spacedBy(HassaSpacing.md),
         ) {
-          items(offersState.data, key = { it.id }) { offer ->
+          itemsIndexed(offersState.data, key = { idx, offer -> offer.id.ifBlank { "offer_$idx" } }) { _, offer ->
             HassaCard {
               Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("${offer.title} (${offer.code})", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
@@ -483,15 +557,17 @@ private fun MerchantOffersTab(
 
 @Composable
 private fun MerchantFinanceAndSettingsTab(
-  store: MerchantStore,
+  store: MerchantStore?,
   ordersState: UiState<List<HassaOrder>>,
   settlementsState: UiState<List<SettlementRecord>>,
   themeMode: ThemeModePreference,
   language: AppLanguage,
+  onGoRegister: () -> Unit,
   onSubmitTicket: (String, String) -> Unit,
   onCycleThemeMode: () -> Unit,
   onToggleLanguage: () -> Unit,
   onSignOut: () -> Unit,
+  onRetry: () -> Unit,
 ) {
   val isAr = language == AppLanguage.ARABIC
   val delivered = (ordersState as? UiState.Success)?.data?.filter { it.status == OrderStatus.DELIVERED.name } ?: emptyList()
@@ -501,19 +577,36 @@ private fun MerchantFinanceAndSettingsTab(
   var message by remember { mutableStateOf("") }
 
   LazyColumn(
+    modifier = Modifier.fillMaxSize(),
     contentPadding = PaddingValues(HassaSpacing.lg),
     verticalArrangement = Arrangement.spacedBy(HassaSpacing.md),
   ) {
+    if (store == null) {
+      item {
+        HassaEmptyState(
+          title = if (isAr) "سجّل متجرك لتفعيل المالية" else "Register Your Store",
+          message = if (isAr) "أكمل بيانات متجرك من تبويب الطلبات لبدء استقبال الطلبات والتسويات." else "Register your store on the Orders tab to start selling.",
+          ctaText = if (isAr) "تسجيل المتجر الآن" else "Register Now",
+          onCtaClick = onGoRegister,
+        )
+      }
+    }
     item {
       Row(horizontalArrangement = Arrangement.spacedBy(HassaSpacing.md)) {
         HassaStatCard("إجمالي المبيعات", HassaPricingEngine.formatIqd(gross, isAr), Icons.Default.Storefront, BadgeTone.SUCCESS, Modifier.weight(1f))
         HassaStatCard("العمولات", HassaPricingEngine.formatIqd(commissions, isAr), Icons.Default.AccountBalanceWallet, BadgeTone.WARNING, Modifier.weight(1f))
       }
     }
-    if (settlementsState is UiState.Success && settlementsState.data.isNotEmpty()) {
-      items(settlementsState.data, key = { it.id }) { s ->
-        HassaCard {
-          Text("تسوية مالية: ${HassaPricingEngine.formatIqd(s.netPayoutIqd, isAr)} — ${formatSettlementStatus(s.status, isAr)}")
+    when (settlementsState) {
+      is UiState.Loading -> item { HassaSkeletonList(count = 1) }
+      is UiState.Error -> item { HassaErrorState("تعذر تحميل التسويات", settlementsState.message, onRetry = onRetry) }
+      is UiState.Success -> {
+        if (settlementsState.data.isNotEmpty()) {
+          itemsIndexed(settlementsState.data, key = { idx, s -> s.id.ifBlank { "msettle_$idx" } }) { _, s ->
+            HassaCard {
+              Text("تسوية مالية: ${HassaPricingEngine.formatIqd(s.netPayoutIqd, isAr)} — ${formatSettlementStatus(s.status, isAr)}")
+            }
+          }
         }
       }
     }

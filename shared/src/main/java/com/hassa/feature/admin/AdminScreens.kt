@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Add
@@ -51,6 +52,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -140,8 +142,8 @@ fun AdminAppRoot(
   val actionMessage by vm.actionMessage.collectAsStateWithLifecycle()
   val isBusy by vm.isBusy.collectAsStateWithLifecycle()
 
-  var selectedTab by remember { mutableStateOf("dashboard") }
-  var opsSection by remember { mutableStateOf("orders") }
+  var selectedTab by rememberSaveable { mutableStateOf("dashboard") }
+  var opsSection by rememberSaveable { mutableStateOf("orders") }
   var editingStaff by remember { mutableStateOf<AdminMember?>(null) }
   var showAddStaffDialog by remember { mutableStateOf(false) }
   var quotingRequest by remember { mutableStateOf<CustomRequest?>(null) }
@@ -196,7 +198,7 @@ fun AdminAppRoot(
     },
     floatingActionButton = {
       when {
-        selectedTab == "staff" && (isSuperAdmin || HassaRbacEngine.hasPermission(adminMember, currentUserEmail, HassaPermission.MANAGE_STAFF)) -> {
+        hasStaffAccess && selectedTab == "staff" && (isSuperAdmin || HassaRbacEngine.hasPermission(adminMember, currentUserEmail, HassaPermission.MANAGE_STAFF)) -> {
           FloatingActionButton(
             onClick = { showAddStaffDialog = true },
             containerColor = HassaPalette.PrimaryYellow,
@@ -204,7 +206,7 @@ fun AdminAppRoot(
             modifier = Modifier.testTag("add_staff_fab"),
           ) { Icon(Icons.Default.Add, contentDescription = "إضافة موظف") }
         }
-        selectedTab == "finance" && HassaRbacEngine.hasPermission(adminMember, currentUserEmail, HassaPermission.MANAGE_FINANCE) -> {
+        hasStaffAccess && selectedTab == "finance" && HassaRbacEngine.hasPermission(adminMember, currentUserEmail, HassaPermission.MANAGE_FINANCE) -> {
           FloatingActionButton(
             onClick = { showCreateSettlement = true },
             containerColor = HassaPalette.PrimaryYellow,
@@ -215,18 +217,139 @@ fun AdminAppRoot(
       }
     },
   ) {
-    if (adminState is UiState.Loading) {
-      HassaSkeletonList(count = 4)
-      return@HassaAdaptiveScaffold
-    }
-
     if (!hasStaffAccess) {
-      Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
-        HassaErrorState(
-          title = "صلاحيات الإدارة غير مفعّلة لهذا الحساب",
-          message = "هذا الحساب ($currentUserEmail) غير مفعّل ضمن فريق إدارة هسّه. يرجى التواصل مع الإدارة لتفعيل صلاحياتك.",
-          onRetry = onSwitchPortal ?: onSignOut,
-        )
+      when (selectedTab) {
+        "gov" -> {
+          LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(HassaSpacing.lg),
+            verticalArrangement = Arrangement.spacedBy(HassaSpacing.md),
+          ) {
+            item {
+              HassaCard(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                  text = if (isAr) "الحساب والمظهر العام" else "Account & Display",
+                  style = MaterialTheme.typography.titleMedium,
+                  fontWeight = FontWeight.Bold,
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(currentUserEmail.ifBlank { currentUserId }, style = MaterialTheme.typography.bodySmall, color = LocalHassaColors.current.textSecondary)
+                Spacer(Modifier.height(HassaSpacing.md))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                  HassaSecondaryButton(
+                    text = if (isAr) "المظهر: ${themeMode.label(isAr)}" else "Theme: ${themeMode.label(isAr)}",
+                    icon = Icons.Default.DarkMode,
+                    onClick = onCycleThemeMode,
+                    modifier = Modifier.weight(1f),
+                  )
+                  HassaSecondaryButton(
+                    text = if (isAr) "English" else "العربية",
+                    icon = Icons.Default.Language,
+                    onClick = onToggleLanguage,
+                    modifier = Modifier.weight(1f),
+                  )
+                }
+                Spacer(Modifier.height(HassaSpacing.sm))
+                HassaSecondaryButton(
+                  text = if (isAr) "تحديث حالة الصلاحيات" else "Refresh Access",
+                  onClick = vm::retry,
+                  modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(HassaSpacing.sm))
+                HassaSecondaryButton(
+                  text = if (isAr) "تسجيل الخروج" else "Sign Out",
+                  icon = Icons.Default.Logout,
+                  onClick = onSignOut,
+                  modifier = Modifier.fillMaxWidth(),
+                )
+              }
+            }
+          }
+        }
+
+        "dashboard" -> {
+          when (val state = adminState) {
+            is UiState.Loading -> HassaSkeletonList(count = 4)
+            is UiState.Error -> {
+              LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(HassaSpacing.lg),
+                verticalArrangement = Arrangement.spacedBy(HassaSpacing.md),
+              ) {
+                item {
+                  HassaErrorState(
+                    title = if (isAr) "تعذر التحقق من صلاحيات الإدارة" else "Unable to verify staff access",
+                    message = state.message,
+                    onRetry = vm::retry,
+                  )
+                }
+                item {
+                  HassaSecondaryButton(
+                    text = if (isAr) "تبديل الحساب / تسجيل الخروج" else "Switch Account / Sign Out",
+                    icon = Icons.Default.Logout,
+                    onClick = onSignOut,
+                    modifier = Modifier.fillMaxWidth(),
+                  )
+                }
+              }
+            }
+            is UiState.Success -> {
+              LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(HassaSpacing.lg),
+                verticalArrangement = Arrangement.spacedBy(HassaSpacing.md),
+              ) {
+                item {
+                  HassaCard(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                      text = "صلاحيات الإدارة غير مفعّلة لهذا الحساب",
+                      style = MaterialTheme.typography.titleLarge,
+                      fontWeight = FontWeight.Bold,
+                    )
+                    Spacer(Modifier.height(HassaSpacing.sm))
+                    Text(
+                      text = "هذا الحساب ($currentUserEmail) غير مفعّل بعد ضمن فريق إدارة هسّه. تواصل مع المدير العام لتفعيل صلاحياتك أو حدّث الحالة أدناه.",
+                      style = MaterialTheme.typography.bodyMedium,
+                      color = LocalHassaColors.current.textSecondary,
+                    )
+                    Spacer(Modifier.height(HassaSpacing.lg))
+                    HassaPrimaryButton(
+                      text = "تحديث حالة الصلاحيات",
+                      onClick = vm::retry,
+                      modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(HassaSpacing.sm))
+                    HassaSecondaryButton(
+                      text = "تبديل الحساب / تسجيل الخروج",
+                      icon = Icons.Default.Logout,
+                      onClick = onSignOut,
+                      modifier = Modifier.fillMaxWidth(),
+                    )
+                  }
+                }
+              }
+            }
+          }
+        }
+
+        else -> {
+          when (val state = adminState) {
+            is UiState.Loading -> HassaSkeletonList(count = 4)
+            is UiState.Error -> HassaErrorState(
+              title = if (isAr) "تعذر التحقق من صلاحيات الإدارة" else "Unable to verify staff access",
+              message = state.message,
+              onRetry = vm::retry,
+              modifier = Modifier.fillMaxSize(),
+            )
+            is UiState.Success -> HassaEmptyState(
+              title = "صلاحيات الإدارة مطلوبة",
+              message = "هذا القسم مخصص لحسابات فريق إدارة هسّه المفعّلة.",
+              ctaText = "العودة لشاشة القيادة",
+              onCtaClick = { selectedTab = "dashboard" },
+              modifier = Modifier.fillMaxSize(),
+            )
+          }
+        }
       }
       return@HassaAdaptiveScaffold
     }
@@ -271,7 +394,7 @@ fun AdminAppRoot(
                   tone = BadgeTone.PRIMARY,
                 )
               }
-              if (vm.isBootstrapOwner && (adminMember == null || (zonesState as? UiState.Success)?.data.orEmpty().isEmpty())) {
+              if (vm.isBootstrapOwner && adminState is UiState.Success && (adminMember == null || (zonesState as? UiState.Success)?.data.orEmpty().isEmpty())) {
                 Spacer(Modifier.height(HassaSpacing.md))
                 HassaPrimaryButton(
                   text = "تفعيل حساب الإدارة وتجهيز مناطق نينوى",
@@ -282,6 +405,19 @@ fun AdminAppRoot(
                   onClick = { vm.initializeSuperAdminOnce() },
                 )
               }
+            }
+          }
+
+          val primaryError = (ordersState as? UiState.Error)?.message
+            ?: (merchantsState as? UiState.Error)?.message
+            ?: (captainsState as? UiState.Error)?.message
+          if (primaryError != null) {
+            item {
+              HassaErrorState(
+                title = if (isAr) "تعذر تحديث بعض المؤشرات" else "Some metrics failed to load",
+                message = primaryError,
+                onRetry = vm::retry,
+              )
             }
           }
 
@@ -399,54 +535,66 @@ fun AdminAppRoot(
 
           when (opsSection) {
             "orders" -> {
-              val orders = (ordersState as? UiState.Success)?.data.orEmpty()
-              if (orders.isEmpty()) {
-                item { HassaEmptyState(title = "لا توجد طلبات مسجلة", message = "ستظهر جميع طلبات نينوى هنا فور إنشائها.") }
-              } else {
-                items(orders, key = { it.id }) { order ->
-                  HassaCard(modifier = Modifier.fillMaxWidth()) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                      Text(order.merchantName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                      HassaStatusBadge(text = OrderStatus.fromRaw(order.status).labelAr, tone = BadgeTone.INFO)
+              when (val st = ordersState) {
+                is UiState.Loading -> item { HassaSkeletonList(count = 3) }
+                is UiState.Error -> item { HassaErrorState("تعذر تحميل الطلبات", st.message, onRetry = vm::retry) }
+                is UiState.Success -> {
+                  val orders = st.data
+                  if (orders.isEmpty()) {
+                    item { HassaEmptyState(title = "لا توجد طلبات مسجلة", message = "ستظهر جميع طلبات نينوى هنا فور إنشائها.") }
+                  } else {
+                    itemsIndexed(orders, key = { idx, order -> order.id.ifBlank { "ord_$idx" } }) { _, order ->
+                      HassaCard(modifier = Modifier.fillMaxWidth()) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                          Text(order.merchantName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                          HassaStatusBadge(text = OrderStatus.fromRaw(order.status).labelAr, tone = BadgeTone.INFO)
+                        }
+                        Text("الزبون: ${order.customerName} | ${NinevehZone.fromId(order.zoneId).nameAr}", style = MaterialTheme.typography.bodySmall)
+                        Text(order.itemsSummary, style = MaterialTheme.typography.bodySmall, color = LocalHassaColors.current.textSecondary)
+                        Text(
+                          text = "الإجمالي: ${HassaPricingEngine.formatIqd(order.totalIqd)} (عمولة: ${HassaPricingEngine.formatIqd(order.commissionIqd)})",
+                          style = MaterialTheme.typography.labelLarge,
+                        )
+                      }
                     }
-                    Text("الزبون: ${order.customerName} | ${NinevehZone.fromId(order.zoneId).nameAr}", style = MaterialTheme.typography.bodySmall)
-                    Text(order.itemsSummary, style = MaterialTheme.typography.bodySmall, color = LocalHassaColors.current.textSecondary)
-                    Text(
-                      text = "الإجمالي: ${HassaPricingEngine.formatIqd(order.totalIqd)} (عمولة: ${HassaPricingEngine.formatIqd(order.commissionIqd)})",
-                      style = MaterialTheme.typography.labelLarge,
-                    )
                   }
                 }
               }
             }
 
             "custom" -> {
-              val requests = (customRequestsState as? UiState.Success)?.data.orEmpty()
-              if (requests.isEmpty()) {
-                item { HassaEmptyState(title = "لا توجد طلبات خاصة", message = "ستظهر طلبات الزبائن التي تحتاج تسعيراً هنا.") }
-              } else {
-                items(requests, key = { it.id }) { req ->
-                  HassaCard(modifier = Modifier.fillMaxWidth()) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                      Text(req.customerName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                      HassaStatusBadge(text = CustomRequestStatus.fromRaw(req.status).labelAr, tone = BadgeTone.WARNING)
-                    }
-                    Text(req.description, style = MaterialTheme.typography.bodyMedium)
-                    Text("التسليم: ${NinevehZone.fromId(req.pickupZoneId).nameAr} • ${req.dropoffAddress}", style = MaterialTheme.typography.bodySmall)
-                    if (req.quotedPriceIqd != null) {
-                      Text(
-                        text = "التسعيرة المرسلة: ${HassaPricingEngine.formatIqd(req.quotedPriceIqd + (req.quotedDeliveryFeeIqd ?: 0L))}",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = LocalHassaColors.current.secondaryTextAccessible,
-                      )
-                    }
-                    if (req.status == CustomRequestStatus.SUBMITTED.name || req.status == CustomRequestStatus.QUOTED.name) {
-                      Spacer(Modifier.height(8.dp))
-                      HassaPrimaryButton(
-                        text = if (req.status == CustomRequestStatus.SUBMITTED.name) "تسعير وإرسال للزبون" else "تعديل التسعيرة",
-                        onClick = { quotingRequest = req },
-                        testTag = "quote_request_${req.id}",
-                      )
+              when (val st = customRequestsState) {
+                is UiState.Loading -> item { HassaSkeletonList(count = 3) }
+                is UiState.Error -> item { HassaErrorState("تعذر تحميل الطلبات الخاصة", st.message, onRetry = vm::retry) }
+                is UiState.Success -> {
+                  val requests = st.data
+                  if (requests.isEmpty()) {
+                    item { HassaEmptyState(title = "لا توجد طلبات خاصة", message = "ستظهر طلبات الزبائن التي تحتاج تسعيراً هنا.") }
+                  } else {
+                    itemsIndexed(requests, key = { idx, req -> req.id.ifBlank { "creq_$idx" } }) { _, req ->
+                      HassaCard(modifier = Modifier.fillMaxWidth()) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                          Text(req.customerName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                          HassaStatusBadge(text = CustomRequestStatus.fromRaw(req.status).labelAr, tone = BadgeTone.WARNING)
+                        }
+                        Text(req.description, style = MaterialTheme.typography.bodyMedium)
+                        Text("التسليم: ${NinevehZone.fromId(req.pickupZoneId).nameAr} • ${req.dropoffAddress}", style = MaterialTheme.typography.bodySmall)
+                        if (req.quotedPriceIqd != null) {
+                          Text(
+                            text = "التسعيرة المرسلة: ${HassaPricingEngine.formatIqd(req.quotedPriceIqd + (req.quotedDeliveryFeeIqd ?: 0L))}",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = LocalHassaColors.current.secondaryTextAccessible,
+                          )
+                        }
+                        if (req.status == CustomRequestStatus.SUBMITTED.name || req.status == CustomRequestStatus.QUOTED.name) {
+                          Spacer(Modifier.height(8.dp))
+                          HassaPrimaryButton(
+                            text = if (req.status == CustomRequestStatus.SUBMITTED.name) "تسعير وإرسال للزبون" else "تعديل التسعيرة",
+                            onClick = { quotingRequest = req },
+                            testTag = "quote_request_${req.id}",
+                          )
+                        }
+                      }
                     }
                   }
                 }
@@ -454,36 +602,42 @@ fun AdminAppRoot(
             }
 
             "merchants" -> {
-              val merchants = (merchantsState as? UiState.Success)?.data.orEmpty()
-              if (merchants.isEmpty()) {
-                item { HassaEmptyState(title = "لا توجد متاجر مسجلة", message = "عند تسجيل التجار ستتم مراجعتهم من هنا.") }
-              } else {
-                items(merchants, key = { it.id }) { store ->
-                  HassaCard(modifier = Modifier.fillMaxWidth()) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                      Text(store.storeName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                      val tone = when (store.approvalStatus) {
-                        ApprovalStatus.APPROVED.name -> BadgeTone.SUCCESS
-                        ApprovalStatus.PENDING.name -> BadgeTone.WARNING
-                        else -> BadgeTone.ERROR
+              when (val st = merchantsState) {
+                is UiState.Loading -> item { HassaSkeletonList(count = 3) }
+                is UiState.Error -> item { HassaErrorState("تعذر تحميل المتاجر", st.message, onRetry = vm::retry) }
+                is UiState.Success -> {
+                  val merchants = st.data
+                  if (merchants.isEmpty()) {
+                    item { HassaEmptyState(title = "لا توجد متاجر مسجلة", message = "عند تسجيل التجار ستتم مراجعتهم من هنا.") }
+                  } else {
+                    itemsIndexed(merchants, key = { idx, store -> store.id.ifBlank { "merch_$idx" } }) { _, store ->
+                      HassaCard(modifier = Modifier.fillMaxWidth()) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                          Text(store.storeName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                          val tone = when (store.approvalStatus) {
+                            ApprovalStatus.APPROVED.name -> BadgeTone.SUCCESS
+                            ApprovalStatus.PENDING.name -> BadgeTone.WARNING
+                            else -> BadgeTone.ERROR
+                          }
+                          HassaStatusBadge(text = ApprovalStatus.fromRaw(store.approvalStatus).labelAr, tone = tone)
+                        }
+                        Text("${store.ownerName} • ${NinevehZone.fromId(store.zoneId).nameAr} • ${store.phone}", style = MaterialTheme.typography.bodySmall)
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                          HassaPrimaryButton(
+                            text = "اعتماد وتفعيل",
+                            enabled = !isBusy && store.approvalStatus != ApprovalStatus.APPROVED.name,
+                            onClick = { vm.approveMerchant(store.id, ApprovalStatus.APPROVED, store.commissionPercent) },
+                            modifier = Modifier.weight(1f),
+                          )
+                          HassaDestructiveButton(
+                            text = "إيقاف",
+                            enabled = !isBusy && store.approvalStatus != ApprovalStatus.SUSPENDED.name,
+                            onClick = { vm.approveMerchant(store.id, ApprovalStatus.SUSPENDED, null) },
+                            modifier = Modifier.weight(1f),
+                          )
+                        }
                       }
-                      HassaStatusBadge(text = ApprovalStatus.fromRaw(store.approvalStatus).labelAr, tone = tone)
-                    }
-                    Text("${store.ownerName} • ${NinevehZone.fromId(store.zoneId).nameAr} • ${store.phone}", style = MaterialTheme.typography.bodySmall)
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                      HassaPrimaryButton(
-                        text = "اعتماد وتفعيل",
-                        enabled = !isBusy && store.approvalStatus != ApprovalStatus.APPROVED.name,
-                        onClick = { vm.approveMerchant(store.id, ApprovalStatus.APPROVED, store.commissionPercent) },
-                        modifier = Modifier.weight(1f),
-                      )
-                      HassaDestructiveButton(
-                        text = "إيقاف",
-                        enabled = !isBusy && store.approvalStatus != ApprovalStatus.SUSPENDED.name,
-                        onClick = { vm.approveMerchant(store.id, ApprovalStatus.SUSPENDED, null) },
-                        modifier = Modifier.weight(1f),
-                      )
                     }
                   }
                 }
@@ -491,36 +645,42 @@ fun AdminAppRoot(
             }
 
             "captains" -> {
-              val captains = (captainsState as? UiState.Success)?.data.orEmpty()
-              if (captains.isEmpty()) {
-                item { HassaEmptyState(title = "لا يوجد كباتن مسجلون", message = "ستظهر طلبات توثيق الكباتن ومركباتهم هنا.") }
-              } else {
-                items(captains, key = { it.uid }) { cap ->
-                  val v = VehicleType.fromRaw(cap.vehicleType)
-                  HassaCard(modifier = Modifier.fillMaxWidth()) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                      Text(cap.fullName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                      HassaStatusBadge(
-                        text = ApprovalStatus.fromRaw(cap.approvalStatus).labelAr,
-                        tone = if (cap.approvalStatus == ApprovalStatus.APPROVED.name) BadgeTone.SUCCESS else BadgeTone.WARNING,
-                      )
-                    }
-                    Text("${v.labelAr} (${cap.vehiclePlate}) • ${NinevehZone.fromId(cap.zoneId).nameAr}", style = MaterialTheme.typography.bodySmall)
-                    Text("الحمولة المعتمدة: ${cap.maxWeightKg} كغم • الهاتف: ${cap.phone}", style = MaterialTheme.typography.bodySmall)
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                      HassaPrimaryButton(
-                        text = "اعتماد الكابتن والمركبة",
-                        enabled = !isBusy && (cap.approvalStatus != ApprovalStatus.APPROVED.name || !cap.vehicleApproved),
-                        onClick = { vm.approveCaptain(cap.uid, ApprovalStatus.APPROVED, true) },
-                        modifier = Modifier.weight(1f),
-                      )
-                      HassaDestructiveButton(
-                        text = "إيقاف",
-                        enabled = !isBusy && cap.approvalStatus != ApprovalStatus.SUSPENDED.name,
-                        onClick = { vm.approveCaptain(cap.uid, ApprovalStatus.SUSPENDED, false) },
-                        modifier = Modifier.weight(1f),
-                      )
+              when (val st = captainsState) {
+                is UiState.Loading -> item { HassaSkeletonList(count = 3) }
+                is UiState.Error -> item { HassaErrorState("تعذر تحميل الكباتن", st.message, onRetry = vm::retry) }
+                is UiState.Success -> {
+                  val captains = st.data
+                  if (captains.isEmpty()) {
+                    item { HassaEmptyState(title = "لا يوجد كباتن مسجلون", message = "ستظهر طلبات توثيق الكباتن ومركباتهم هنا.") }
+                  } else {
+                    itemsIndexed(captains, key = { idx, cap -> cap.uid.ifBlank { "cap_$idx" } }) { _, cap ->
+                      val v = VehicleType.fromRaw(cap.vehicleType)
+                      HassaCard(modifier = Modifier.fillMaxWidth()) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                          Text(cap.fullName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                          HassaStatusBadge(
+                            text = ApprovalStatus.fromRaw(cap.approvalStatus).labelAr,
+                            tone = if (cap.approvalStatus == ApprovalStatus.APPROVED.name) BadgeTone.SUCCESS else BadgeTone.WARNING,
+                          )
+                        }
+                        Text("${v.labelAr} (${cap.vehiclePlate}) • ${NinevehZone.fromId(cap.zoneId).nameAr}", style = MaterialTheme.typography.bodySmall)
+                        Text("الحمولة المعتمدة: ${cap.maxWeightKg} كغم • الهاتف: ${cap.phone}", style = MaterialTheme.typography.bodySmall)
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                          HassaPrimaryButton(
+                            text = "اعتماد الكابتن والمركبة",
+                            enabled = !isBusy && (cap.approvalStatus != ApprovalStatus.APPROVED.name || !cap.vehicleApproved),
+                            onClick = { vm.approveCaptain(cap.uid, ApprovalStatus.APPROVED, true) },
+                            modifier = Modifier.weight(1f),
+                          )
+                          HassaDestructiveButton(
+                            text = "إيقاف",
+                            enabled = !isBusy && cap.approvalStatus != ApprovalStatus.SUSPENDED.name,
+                            onClick = { vm.approveCaptain(cap.uid, ApprovalStatus.SUSPENDED, false) },
+                            modifier = Modifier.weight(1f),
+                          )
+                        }
+                      }
                     }
                   }
                 }
@@ -531,7 +691,6 @@ fun AdminAppRoot(
       }
 
       "staff" -> {
-        val admins = (adminsState as? UiState.Success)?.data.orEmpty()
         LazyColumn(
           modifier = Modifier.fillMaxSize(),
           contentPadding = PaddingValues(HassaSpacing.lg),
@@ -552,31 +711,47 @@ fun AdminAppRoot(
             }
           }
 
-          items(admins, key = { it.uid }) { staff ->
-            val role = HassaRole.fromRaw(staff.role)
-            HassaCard(modifier = Modifier.fillMaxWidth()) {
-              Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Column(modifier = Modifier.weight(1f)) {
-                  Text(staff.displayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                  Text(staff.email, style = MaterialTheme.typography.bodySmall)
+          when (val st = adminsState) {
+            is UiState.Loading -> item { HassaSkeletonList(count = 3) }
+            is UiState.Error -> item { HassaErrorState("تعذر تحميل الطاقم الإداري", st.message, onRetry = vm::retry) }
+            is UiState.Success -> {
+              val admins = st.data
+              if (admins.isEmpty()) {
+                item {
+                  HassaEmptyState(
+                    title = "لا يوجد موظفون مضافون بعد",
+                    message = if (isSuperAdmin) "اضغط + لإضافة موظف إداري أو فعّل حساب الإدارة من لوحة القيادة." else "سيظهر أعضاء فريق الإدارة المفعّلون هنا.",
+                  )
                 }
-                HassaStatusBadge(
-                  text = if (staff.active) "نشط" else "مجمّد",
-                  tone = if (staff.active) BadgeTone.SUCCESS else BadgeTone.ERROR,
-                )
-              }
-              Spacer(Modifier.height(6.dp))
-              Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                HassaStatusBadge(text = if (isAr) role.labelAr else role.labelEn, tone = BadgeTone.PRIMARY)
-                HassaStatusBadge(text = "المناطق: ${staff.allowedZones.size}", tone = BadgeTone.INFO)
-              }
-              if (isSuperAdmin && role != HassaRole.SUPER_ADMIN) {
-                Spacer(Modifier.height(8.dp))
-                HassaSecondaryButton(
-                  text = "تعديل الصلاحيات",
-                  icon = Icons.Default.Badge,
-                  onClick = { editingStaff = staff },
-                )
+              } else {
+                itemsIndexed(admins, key = { idx, staff -> staff.uid.ifBlank { "staff_$idx" } }) { _, staff ->
+                  val role = HassaRole.fromRaw(staff.role)
+                  HassaCard(modifier = Modifier.fillMaxWidth()) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                      Column(modifier = Modifier.weight(1f)) {
+                        Text(staff.displayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text(staff.email, style = MaterialTheme.typography.bodySmall)
+                      }
+                      HassaStatusBadge(
+                        text = if (staff.active) "نشط" else "مجمّد",
+                        tone = if (staff.active) BadgeTone.SUCCESS else BadgeTone.ERROR,
+                      )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                      HassaStatusBadge(text = if (isAr) role.labelAr else role.labelEn, tone = BadgeTone.PRIMARY)
+                      HassaStatusBadge(text = "المناطق: ${staff.allowedZones.size}", tone = BadgeTone.INFO)
+                    }
+                    if (isSuperAdmin && role != HassaRole.SUPER_ADMIN) {
+                      Spacer(Modifier.height(8.dp))
+                      HassaSecondaryButton(
+                        text = "تعديل الصلاحيات",
+                        icon = Icons.Default.Badge,
+                        onClick = { editingStaff = staff },
+                      )
+                    }
+                  }
+                }
               }
             }
           }
@@ -585,7 +760,6 @@ fun AdminAppRoot(
 
       "finance" -> {
         val zones = (zonesState as? UiState.Success)?.data.orEmpty()
-        val settlements = (settlementsState as? UiState.Success)?.data.orEmpty()
         LazyColumn(
           modifier = Modifier.fillMaxSize(),
           contentPadding = PaddingValues(HassaSpacing.lg),
@@ -606,7 +780,17 @@ fun AdminAppRoot(
             }
           }
 
-          items(NinevehZone.entries) { preset ->
+          if (zonesState is UiState.Error) {
+            item {
+              HassaErrorState(
+                title = "تعذر تحميل إعدادات المناطق",
+                message = (zonesState as UiState.Error).message,
+                onRetry = vm::retry,
+              )
+            }
+          }
+
+          items(NinevehZone.entries, key = { it.id }) { preset ->
             val cfg = zones.firstOrNull { it.id == preset.id }
             HassaCard(modifier = Modifier.fillMaxWidth()) {
               Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -630,42 +814,75 @@ fun AdminAppRoot(
             }
           }
 
+          val customZones = zones.filter { cfg -> cfg.id.isNotBlank() && NinevehZone.entries.none { it.id == cfg.id } }
+          if (customZones.isNotEmpty()) {
+            itemsIndexed(customZones, key = { idx, cfg -> cfg.id.ifBlank { "czone_$idx" } }) { _, cfg ->
+              HassaCard(modifier = Modifier.fillMaxWidth()) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                  Column(modifier = Modifier.weight(1f)) {
+                    Text(cfg.nameAr, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                      text = "توصيل: ${HassaPricingEngine.formatIqd(cfg.deliveryFeeIqd)} • إضافي/كم: ${cfg.perKmFeeIqd}",
+                      style = MaterialTheme.typography.bodySmall,
+                    )
+                  }
+                  HassaStatusBadge(
+                    text = if (cfg.active) "مفعّلة" else "متوقفة",
+                    tone = if (cfg.active) BadgeTone.SUCCESS else BadgeTone.NEUTRAL,
+                  )
+                }
+                Spacer(Modifier.height(6.dp))
+                HassaSecondaryButton(
+                  text = "تعديل التعرفة والحالة",
+                  onClick = { editingZonePair = null to cfg },
+                )
+              }
+            }
+          }
+
           item {
             Spacer(Modifier.height(HassaSpacing.sm))
             Text("التسويات المالية للكباتن والتجار", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
           }
 
-          if (settlements.isEmpty()) {
-            item { HassaEmptyState(title = "لا توجد تسويات بعد", message = "اضغط + لإنشاء تسوية مالية للكباتن أو التجار.") }
-          } else {
-            items(settlements, key = { it.id }) { s ->
-              HassaCard(modifier = Modifier.fillMaxWidth()) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                  Text("${s.targetName} (${formatPartnerRole(s.targetRole, isAr)})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                  HassaStatusBadge(
-                    text = formatSettlementStatus(s.status, isAr),
-                    tone = if (s.status == "PAID") BadgeTone.SUCCESS else BadgeTone.WARNING,
-                  )
-                }
-                Text(
-                  text = "الصافي: ${HassaPricingEngine.formatIqd(s.netPayoutIqd)} | الإجمالي: ${HassaPricingEngine.formatIqd(s.grossAmountIqd)} | العمولة: ${HassaPricingEngine.formatIqd(s.commissionIqd)}",
-                  style = MaterialTheme.typography.bodySmall,
-                )
-                if (s.status == "PENDING" || s.status == "APPROVED") {
-                  Spacer(Modifier.height(8.dp))
-                  Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (s.status == "PENDING") {
-                      HassaSecondaryButton(
-                        text = "اعتماد",
-                        onClick = { vm.updateSettlementStatus(s.id, "APPROVED") },
-                        modifier = Modifier.weight(1f),
+          when (val st = settlementsState) {
+            is UiState.Loading -> item { HassaSkeletonList(count = 2) }
+            is UiState.Error -> item { HassaErrorState("تعذر تحميل التسويات", st.message, onRetry = vm::retry) }
+            is UiState.Success -> {
+              val settlements = st.data
+              if (settlements.isEmpty()) {
+                item { HassaEmptyState(title = "لا توجد تسويات بعد", message = "اضغط + لإنشاء تسوية مالية للكباتن أو التجار.") }
+              } else {
+                itemsIndexed(settlements, key = { idx, s -> s.id.ifBlank { "settle_$idx" } }) { _, s ->
+                  HassaCard(modifier = Modifier.fillMaxWidth()) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                      Text("${s.targetName} (${formatPartnerRole(s.targetRole, isAr)})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                      HassaStatusBadge(
+                        text = formatSettlementStatus(s.status, isAr),
+                        tone = if (s.status == "PAID") BadgeTone.SUCCESS else BadgeTone.WARNING,
                       )
                     }
-                    HassaPrimaryButton(
-                      text = "تأكيد الصرف",
-                      onClick = { vm.updateSettlementStatus(s.id, "PAID") },
-                      modifier = Modifier.weight(1f),
+                    Text(
+                      text = "الصافي: ${HassaPricingEngine.formatIqd(s.netPayoutIqd)} | الإجمالي: ${HassaPricingEngine.formatIqd(s.grossAmountIqd)} | العمولة: ${HassaPricingEngine.formatIqd(s.commissionIqd)}",
+                      style = MaterialTheme.typography.bodySmall,
                     )
+                    if (s.status == "PENDING" || s.status == "APPROVED") {
+                      Spacer(Modifier.height(8.dp))
+                      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (s.status == "PENDING") {
+                          HassaSecondaryButton(
+                            text = "اعتماد",
+                            onClick = { vm.updateSettlementStatus(s.id, "APPROVED") },
+                            modifier = Modifier.weight(1f),
+                          )
+                        }
+                        HassaPrimaryButton(
+                          text = "تأكيد الصرف",
+                          onClick = { vm.updateSettlementStatus(s.id, "PAID") },
+                          modifier = Modifier.weight(1f),
+                        )
+                      }
+                    }
                   }
                 }
               }
@@ -675,9 +892,6 @@ fun AdminAppRoot(
       }
 
       "gov" -> {
-        val tickets = (ticketsState as? UiState.Success)?.data.orEmpty()
-        val logs = (auditLogsState as? UiState.Success)?.data.orEmpty()
-
         LazyColumn(
           modifier = Modifier.fillMaxSize(),
           contentPadding = PaddingValues(HassaSpacing.lg),
@@ -694,29 +908,37 @@ fun AdminAppRoot(
           }
 
           item {
-            Text("الدعم الفني والشكاوى (${tickets.size})", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            val count = (ticketsState as? UiState.Success)?.data?.size ?: 0
+            Text("الدعم الفني والشكاوى ($count)", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
           }
 
-          if (tickets.isEmpty()) {
-            item { HassaEmptyState(title = "لا توجد تذاكر دعم مفتوحة", message = "جميع الحسابات تعمل بسلاسة.") }
-          } else {
-            items(tickets, key = { it.id }) { ticket ->
-              HassaCard(modifier = Modifier.fillMaxWidth()) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                  Text(ticket.subject, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                  HassaStatusBadge(
-                    text = formatTicketStatus(ticket.status, isAr),
-                    tone = if (ticket.status == "RESOLVED" || ticket.status == "CLOSED") BadgeTone.SUCCESS else BadgeTone.WARNING,
-                  )
-                }
-                Text("من: ${ticket.authorName} (${formatPartnerRole(ticket.authorRole, isAr)})", style = MaterialTheme.typography.bodySmall)
-                Text(ticket.message, style = MaterialTheme.typography.bodyMedium)
-                if (ticket.status == "OPEN" || ticket.status == "IN_REVIEW") {
-                  Spacer(Modifier.height(8.dp))
-                  HassaPrimaryButton(
-                    text = "معالجة وإغلاق التذكرة",
-                    onClick = { resolvingTicket = ticket },
-                  )
+          when (val st = ticketsState) {
+            is UiState.Loading -> item { HassaSkeletonList(count = 2) }
+            is UiState.Error -> item { HassaErrorState("تعذر تحميل التذاكر", st.message, onRetry = vm::retry) }
+            is UiState.Success -> {
+              val tickets = st.data
+              if (tickets.isEmpty()) {
+                item { HassaEmptyState(title = "لا توجد تذاكر دعم مفتوحة", message = "جميع الحسابات تعمل بسلاسة.") }
+              } else {
+                itemsIndexed(tickets, key = { idx, ticket -> ticket.id.ifBlank { "tick_$idx" } }) { _, ticket ->
+                  HassaCard(modifier = Modifier.fillMaxWidth()) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                      Text(ticket.subject, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                      HassaStatusBadge(
+                        text = formatTicketStatus(ticket.status, isAr),
+                        tone = if (ticket.status == "RESOLVED" || ticket.status == "CLOSED") BadgeTone.SUCCESS else BadgeTone.WARNING,
+                      )
+                    }
+                    Text("من: ${ticket.authorName} (${formatPartnerRole(ticket.authorRole, isAr)})", style = MaterialTheme.typography.bodySmall)
+                    Text(ticket.message, style = MaterialTheme.typography.bodyMedium)
+                    if (ticket.status == "OPEN" || ticket.status == "IN_REVIEW") {
+                      Spacer(Modifier.height(8.dp))
+                      HassaPrimaryButton(
+                        text = "معالجة وإغلاق التذكرة",
+                        onClick = { resolvingTicket = ticket },
+                      )
+                    }
+                  }
                 }
               }
             }
@@ -727,15 +949,26 @@ fun AdminAppRoot(
             Text("سجل العمليات والرقابة", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
           }
 
-          items(logs.take(40), key = { it.id }) { log ->
-            HassaCard(modifier = Modifier.fillMaxWidth()) {
-              Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(formatAuditAction(log.action, isAr), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                HassaStatusBadge(text = formatPartnerRole(log.actorRole, isAr), tone = BadgeTone.INFO)
-              }
-              Text(formatCollectionName(log.targetCollection, isAr), style = MaterialTheme.typography.bodySmall)
-              if (log.afterSummary.isNotBlank()) {
-                Text(log.afterSummary, style = MaterialTheme.typography.bodySmall, color = LocalHassaColors.current.textSecondary)
+          when (val st = auditLogsState) {
+            is UiState.Loading -> item { HassaSkeletonList(count = 2) }
+            is UiState.Error -> item { HassaErrorState("تعذر تحميل سجل الرقابة", st.message, onRetry = vm::retry) }
+            is UiState.Success -> {
+              val logs = st.data.take(40)
+              if (logs.isEmpty()) {
+                item { HassaEmptyState(title = "لا توجد سجلات رقابة بعد", message = "تُحفظ هنا كل العمليات الإدارية والمالية تلقائياً.") }
+              } else {
+                itemsIndexed(logs, key = { idx, log -> log.id.ifBlank { "log_$idx" } }) { _, log ->
+                  HassaCard(modifier = Modifier.fillMaxWidth()) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                      Text(formatAuditAction(log.action, isAr), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                      HassaStatusBadge(text = formatPartnerRole(log.actorRole, isAr), tone = BadgeTone.INFO)
+                    }
+                    Text(formatCollectionName(log.targetCollection, isAr), style = MaterialTheme.typography.bodySmall)
+                    if (log.afterSummary.isNotBlank()) {
+                      Text(log.afterSummary, style = MaterialTheme.typography.bodySmall, color = LocalHassaColors.current.textSecondary)
+                    }
+                  }
+                }
               }
             }
           }

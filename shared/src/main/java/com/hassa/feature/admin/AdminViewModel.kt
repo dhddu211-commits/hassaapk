@@ -1,7 +1,9 @@
 package com.hassa.feature.admin
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.hassa.shared.core.ApprovalStatus
 import com.hassa.shared.core.HassaRbacEngine
 import com.hassa.shared.core.HassaRole
@@ -21,11 +23,17 @@ import com.hassa.shared.models.SettlementRecord
 import com.hassa.shared.models.SupportTicket
 import com.hassa.shared.models.ZoneConfig
 import com.hassa.shared.network.HassaRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -43,6 +51,7 @@ class AdminViewModel(
   val currentUserEmail: String,
 ) : ViewModel() {
 
+  private val refreshTrigger = MutableStateFlow(0)
   private val _timeFilter = MutableStateFlow(TimeRangeFilter.ALL)
   val timeFilter: StateFlow<TimeRangeFilter> = _timeFilter.asStateFlow()
 
@@ -52,62 +61,86 @@ class AdminViewModel(
   private val _isBusy = MutableStateFlow(false)
   val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
 
-  val adminMemberState: StateFlow<UiState<AdminMember?>> = repository.observeAdminMember(currentUserId)
-    .map<AdminMember?, UiState<AdminMember?>> { UiState.Success(it) }
-    .catch { emit(UiState.Error(it.unwrapFirestoreMessage("تعذر التحقق من صلاحيات الإدارة"))) }
-    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UiState.Loading)
-
-  val allAdminsState: StateFlow<UiState<List<AdminMember>>> = repository.observeAllAdminsForStaff()
-    .map<List<AdminMember>, UiState<List<AdminMember>>> { UiState.Success(it) }
-    .catch { emit(UiState.Error(it.unwrapFirestoreMessage("لا تملك صلاحية عرض الطاقم الإداري"))) }
-    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UiState.Loading)
-
-  val allZonesState: StateFlow<UiState<List<ZoneConfig>>> = repository.observeAllZonesForStaff()
-    .map<List<ZoneConfig>, UiState<List<ZoneConfig>>> { UiState.Success(it) }
-    .catch { emit(UiState.Error(it.unwrapFirestoreMessage("تعذر تحميل مناطق نينوى"))) }
-    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UiState.Loading)
-
-  val allMerchantsState: StateFlow<UiState<List<MerchantStore>>> = repository.observeAllMerchantsForStaff()
-    .map<List<MerchantStore>, UiState<List<MerchantStore>>> { UiState.Success(it) }
-    .catch { emit(UiState.Error(it.unwrapFirestoreMessage("تعذر تحميل المتاجر"))) }
-    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UiState.Loading)
-
-  val allCaptainsState: StateFlow<UiState<List<CaptainProfile>>> = repository.observeAllCaptainsForStaff()
-    .map<List<CaptainProfile>, UiState<List<CaptainProfile>>> { UiState.Success(it) }
-    .catch { emit(UiState.Error(it.unwrapFirestoreMessage("تعذر تحميل الكباتن"))) }
-    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UiState.Loading)
-
-  val allOrdersState: StateFlow<UiState<List<HassaOrder>>> = repository.observeAllOrdersForStaff()
-    .map<List<HassaOrder>, UiState<List<HassaOrder>>> { UiState.Success(it) }
-    .catch { emit(UiState.Error(it.unwrapFirestoreMessage("تعذر تحميل الطلبات"))) }
-    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UiState.Loading)
-
-  val allCustomRequestsState: StateFlow<UiState<List<CustomRequest>>> = repository.observeAllCustomRequestsForStaff()
-    .map<List<CustomRequest>, UiState<List<CustomRequest>>> { UiState.Success(it) }
-    .catch { emit(UiState.Error(it.unwrapFirestoreMessage("تعذر تحميل الطلبات الخاصة"))) }
-    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UiState.Loading)
-
-  val allSettlementsState: StateFlow<UiState<List<SettlementRecord>>> = repository.observeAllSettlementsForStaff()
-    .map<List<SettlementRecord>, UiState<List<SettlementRecord>>> { UiState.Success(it) }
-    .catch { emit(UiState.Error(it.unwrapFirestoreMessage("تعذر تحميل التسويات المالية"))) }
-    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UiState.Loading)
-
-  val allSupportTicketsState: StateFlow<UiState<List<SupportTicket>>> = repository.observeAllSupportTicketsForStaff()
-    .map<List<SupportTicket>, UiState<List<SupportTicket>>> { UiState.Success(it) }
-    .catch { emit(UiState.Error(it.unwrapFirestoreMessage("تعذر تحميل تذاكر الدعم"))) }
-    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UiState.Loading)
-
-  val auditLogsState: StateFlow<UiState<List<AuditLogEntry>>> = repository.observeAuditLogsForStaff()
-    .map<List<AuditLogEntry>, UiState<List<AuditLogEntry>>> { UiState.Success(it) }
-    .catch { emit(UiState.Error(it.unwrapFirestoreMessage("تعذر تحميل سجل العمليات"))) }
-    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UiState.Loading)
-
-  val platformConfigState: StateFlow<PlatformSettings?> = repository.observePlatformConfig()
-    .catch { emit(null) }
-    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
-
   val isBootstrapOwner: Boolean
     get() = currentUserEmail.equals(HassaRbacEngine.BOOTSTRAP_SUPER_ADMIN_EMAIL, ignoreCase = true)
+
+  @OptIn(ExperimentalCoroutinesApi::class)
+  val adminMemberState: StateFlow<UiState<AdminMember?>> = refreshTrigger
+    .flatMapLatest { repository.observeAdminMember(currentUserId) }
+    .map<AdminMember?, UiState<AdminMember?>> { UiState.Success(it) }
+    .catch { error ->
+      val firestoreError = generateSequence(error) { it.cause }
+        .filterIsInstance<FirebaseFirestoreException>()
+        .firstOrNull()
+      if (firestoreError == null && error is CancellationException) throw error
+      Log.w("AdminVM", "admin_member stream error", firestoreError ?: error)
+      emit(UiState.Error(error.unwrapFirestoreMessage("تعذر التحقق من صلاحيات الإدارة")))
+    }
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UiState.Loading)
+
+  @OptIn(ExperimentalCoroutinesApi::class)
+  private fun <T> observeStaffList(
+    tag: String,
+    fallback: String,
+    source: () -> Flow<List<T>>,
+  ): StateFlow<UiState<List<T>>> =
+    combine(adminMemberState, refreshTrigger) { memberState, _ ->
+      val member = (memberState as? UiState.Success)?.data
+      isBootstrapOwner || (member != null && member.active)
+    }
+      .flatMapLatest { allowed ->
+        if (!allowed) flowOf(emptyList()) else source()
+      }
+      .map<List<T>, UiState<List<T>>> { UiState.Success(it) }
+      .catch { error ->
+        val firestoreError = generateSequence(error) { it.cause }
+          .filterIsInstance<FirebaseFirestoreException>()
+          .firstOrNull()
+        if (firestoreError == null && error is CancellationException) throw error
+        Log.w("AdminVM", "$tag stream error", firestoreError ?: error)
+        emit(UiState.Error(error.unwrapFirestoreMessage(fallback)))
+      }
+      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UiState.Loading)
+
+  val allAdminsState: StateFlow<UiState<List<AdminMember>>> =
+    observeStaffList("admins", "لا تملك صلاحية عرض الطاقم الإداري") { repository.observeAllAdminsForStaff() }
+
+  val allZonesState: StateFlow<UiState<List<ZoneConfig>>> =
+    observeStaffList("zones", "تعذر تحميل مناطق نينوى") { repository.observeAllZonesForStaff() }
+
+  val allMerchantsState: StateFlow<UiState<List<MerchantStore>>> =
+    observeStaffList("merchants", "تعذر تحميل المتاجر") { repository.observeAllMerchantsForStaff() }
+
+  val allCaptainsState: StateFlow<UiState<List<CaptainProfile>>> =
+    observeStaffList("captains", "تعذر تحميل الكباتن") { repository.observeAllCaptainsForStaff() }
+
+  val allOrdersState: StateFlow<UiState<List<HassaOrder>>> =
+    observeStaffList("orders", "تعذر تحميل الطلبات") { repository.observeAllOrdersForStaff() }
+
+  val allCustomRequestsState: StateFlow<UiState<List<CustomRequest>>> =
+    observeStaffList("custom_requests", "تعذر تحميل الطلبات الخاصة") { repository.observeAllCustomRequestsForStaff() }
+
+  val allSettlementsState: StateFlow<UiState<List<SettlementRecord>>> =
+    observeStaffList("settlements", "تعذر تحميل التسويات المالية") { repository.observeAllSettlementsForStaff() }
+
+  val allSupportTicketsState: StateFlow<UiState<List<SupportTicket>>> =
+    observeStaffList("support_tickets", "تعذر تحميل تذاكر الدعم") { repository.observeAllSupportTicketsForStaff() }
+
+  val auditLogsState: StateFlow<UiState<List<AuditLogEntry>>> =
+    observeStaffList("audit_logs", "تعذر تحميل سجل العمليات") { repository.observeAuditLogsForStaff() }
+
+  @OptIn(ExperimentalCoroutinesApi::class)
+  val platformConfigState: StateFlow<PlatformSettings?> = refreshTrigger
+    .flatMapLatest { repository.observePlatformConfig() }
+    .catch { error ->
+      if (error is CancellationException) throw error
+      emit(null)
+    }
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+  fun retry() {
+    refreshTrigger.value += 1
+  }
 
   fun setTimeFilter(filter: TimeRangeFilter) {
     _timeFilter.value = filter

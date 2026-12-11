@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.CheckCircle
@@ -47,6 +48,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -123,7 +125,7 @@ fun CaptainAppRoot(
   val actionMessage by vm.actionMessage.collectAsStateWithLifecycle()
   val isBusy by vm.isBusy.collectAsStateWithLifecycle()
 
-  var selectedTab by remember { mutableStateOf("dispatch") }
+  var selectedTab by rememberSaveable { mutableStateOf("dispatch") }
   val snackbarHostState = remember { SnackbarHostState() }
 
   LaunchedEffect(actionMessage) {
@@ -144,6 +146,8 @@ fun CaptainAppRoot(
     HassaNavItem("vehicle", if (isAr) "المركبة" else "Vehicle", Icons.Filled.DirectionsBike, Icons.Outlined.DirectionsBike),
   )
 
+  val activeProfile = (profileState as? UiState.Success)?.data
+
   HassaAdaptiveScaffold(
     title = if (isAr) "هسّه كابتن | نينوى" else "HASSA Captain",
     navItems = navItems,
@@ -159,50 +163,92 @@ fun CaptainAppRoot(
     },
     snackbarHost = { SnackbarHost(snackbarHostState) },
   ) { _ ->
-    when (val state = profileState) {
-      is UiState.Loading -> HassaSkeletonList()
-      is UiState.Error -> HassaErrorState("خطأ في ملف الكابتن", state.message, {})
-      is UiState.Success -> {
-        val profile = state.data
-        if (profile == null) {
-          CaptainOnboardingScreen(
-            isBusy = isBusy,
-            isAr = isAr,
-            onRegister = vm::registerCaptain,
-            onSignOut = onSignOut,
+    when (selectedTab) {
+      "dispatch" -> {
+        when (val state = profileState) {
+          is UiState.Loading -> HassaSkeletonList()
+          is UiState.Error -> HassaErrorState(
+            title = if (isAr) "خطأ في ملف الكابتن" else "Captain Profile Error",
+            message = state.message,
+            onRetry = vm::retry,
+            modifier = Modifier.fillMaxSize(),
           )
-        } else {
-          when (selectedTab) {
-            "dispatch" -> CaptainDispatchTab(
-              profile = profile,
-              openOrdersState = openOrdersState,
-              myOrdersState = myOrdersState,
-              isBusy = isBusy,
-              isAr = isAr,
-              onToggleAvailable = vm::setAvailability,
-              onClaimOrder = vm::claimOrder,
-              onAdvanceOrder = vm::advanceDelivery,
-            )
-            "history" -> CaptainHistoryTab(myOrdersState = myOrdersState, isAr = isAr)
-            "earnings" -> CaptainEarningsTab(
-              profile = profile,
-              myOrdersState = myOrdersState,
-              settlementsState = settlementsState,
-              isAr = isAr,
-            )
-            else -> CaptainVehicleAndSupportTab(
-              profile = profile,
-              ticketsState = ticketsState,
-              themeMode = themeMode,
-              language = language,
-              onSubmitTicket = vm::submitSupportTicket,
-              onCycleThemeMode = onCycleThemeMode,
-              onToggleLanguage = onToggleLanguage,
-              onSignOut = onSignOut,
-            )
+          is UiState.Success -> {
+            val profile = state.data
+            if (profile == null) {
+              CaptainOnboardingScreen(
+                isBusy = isBusy,
+                isAr = isAr,
+                onRegister = vm::registerCaptain,
+                onSignOut = onSignOut,
+              )
+            } else {
+              CaptainDispatchTab(
+                profile = profile,
+                openOrdersState = openOrdersState,
+                myOrdersState = myOrdersState,
+                isBusy = isBusy,
+                isAr = isAr,
+                onToggleAvailable = vm::setAvailability,
+                onClaimOrder = vm::claimOrder,
+                onAdvanceOrder = vm::advanceDelivery,
+                onRetry = vm::retry,
+              )
+            }
           }
         }
       }
+
+      "history" -> {
+        when (val state = profileState) {
+          is UiState.Loading -> HassaSkeletonList()
+          is UiState.Error -> HassaErrorState(
+            title = if (isAr) "خطأ في ملف الكابتن" else "Captain Profile Error",
+            message = state.message,
+            onRetry = vm::retry,
+            modifier = Modifier.fillMaxSize(),
+          )
+          is UiState.Success -> {
+            if (state.data == null) {
+              HassaEmptyState(
+                title = if (isAr) "أكمل تسجيل الكابتن أولاً" else "Complete Captain Registration",
+                message = if (isAr) "سجّل بياناتك ومركبتك من تبويب الطلبات ليبدأ احتساب سجل التوصيلات." else "Register your vehicle on the Orders tab to view delivery history.",
+                ctaText = if (isAr) "الانتقال لتسجيل الكابتن" else "Go to Registration",
+                onCtaClick = { selectedTab = "dispatch" },
+                modifier = Modifier.fillMaxSize(),
+              )
+            } else {
+              CaptainHistoryTab(
+                myOrdersState = myOrdersState,
+                isAr = isAr,
+                onRetry = vm::retry,
+              )
+            }
+          }
+        }
+      }
+
+      "earnings" -> CaptainEarningsTab(
+        profile = activeProfile,
+        myOrdersState = myOrdersState,
+        settlementsState = settlementsState,
+        isAr = isAr,
+        onGoRegister = { selectedTab = "dispatch" },
+        onRetry = vm::retry,
+      )
+
+      else -> CaptainVehicleAndSupportTab(
+        profile = activeProfile,
+        ticketsState = ticketsState,
+        themeMode = themeMode,
+        language = language,
+        onGoRegister = { selectedTab = "dispatch" },
+        onSubmitTicket = vm::submitSupportTicket,
+        onCycleThemeMode = onCycleThemeMode,
+        onToggleLanguage = onToggleLanguage,
+        onSignOut = onSignOut,
+        onRetry = vm::retry,
+      )
     }
   }
 }
@@ -301,6 +347,7 @@ private fun CaptainDispatchTab(
   onToggleAvailable: (Boolean, Double?, Double?) -> Unit,
   onClaimOrder: (String) -> Unit,
   onAdvanceOrder: (String, OrderStatus) -> Unit,
+  onRetry: () -> Unit,
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
@@ -401,7 +448,7 @@ private fun CaptainDispatchTab(
         item {
           Text("مهمتك الحالية النشطة", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
         }
-        items(activeOrders, key = { it.id }) { order ->
+        itemsIndexed(activeOrders, key = { idx, order -> order.id.ifBlank { "active_$idx" } }) { _, order ->
           val st = OrderStatus.fromRaw(order.status)
           val nextStep = when (st) {
             OrderStatus.CAPTAIN_ASSIGNED -> OrderStatus.CAPTAIN_TO_PICKUP
@@ -440,7 +487,7 @@ private fun CaptainDispatchTab(
 
     when (openOrdersState) {
       is UiState.Loading -> item { HassaSkeletonList(count = 2) }
-      is UiState.Error -> item { HassaErrorState("خطأ", openOrdersState.message, {}) }
+      is UiState.Error -> item { HassaErrorState("خطأ في تحميل الطلبات", openOrdersState.message, onRetry = onRetry) }
       is UiState.Success -> {
         if (openOrdersState.data.isEmpty()) {
           item {
@@ -450,7 +497,7 @@ private fun CaptainDispatchTab(
             )
           }
         } else {
-          items(openOrdersState.data, key = { it.id }) { order ->
+          itemsIndexed(openOrdersState.data, key = { idx, order -> order.id.ifBlank { "open_$idx" } }) { _, order ->
             HassaCard {
               Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(order.merchantName, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
@@ -477,19 +524,28 @@ private fun CaptainDispatchTab(
 }
 
 @Composable
-private fun CaptainHistoryTab(myOrdersState: UiState<List<HassaOrder>>, isAr: Boolean) {
+private fun CaptainHistoryTab(
+  myOrdersState: UiState<List<HassaOrder>>,
+  isAr: Boolean,
+  onRetry: () -> Unit,
+) {
   when (myOrdersState) {
     is UiState.Loading -> HassaSkeletonList()
-    is UiState.Error -> HassaErrorState("خطأ", myOrdersState.message, {})
+    is UiState.Error -> HassaErrorState("خطأ في سجل التوصيلات", myOrdersState.message, onRetry = onRetry, modifier = Modifier.fillMaxSize())
     is UiState.Success -> {
       if (myOrdersState.data.isEmpty()) {
-        HassaEmptyState("لا يوجد سجل توصيلات بعد", "ابدأ بقبول الطلبات المتاحة لبناء سجل أرباحك.")
+        HassaEmptyState(
+          title = "لا يوجد سجل توصيلات بعد",
+          message = "ابدأ بقبول الطلبات المتاحة لبناء سجل أرباحك.",
+          modifier = Modifier.fillMaxSize(),
+        )
       } else {
         LazyColumn(
+          modifier = Modifier.fillMaxSize(),
           contentPadding = PaddingValues(HassaSpacing.lg),
           verticalArrangement = Arrangement.spacedBy(HassaSpacing.md),
         ) {
-          items(myOrdersState.data, key = { it.id }) { order ->
+          itemsIndexed(myOrdersState.data, key = { idx, order -> order.id.ifBlank { "hist_$idx" } }) { _, order ->
             val st = OrderStatus.fromRaw(order.status)
             HassaCard {
               Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -508,18 +564,31 @@ private fun CaptainHistoryTab(myOrdersState: UiState<List<HassaOrder>>, isAr: Bo
 
 @Composable
 private fun CaptainEarningsTab(
-  profile: CaptainProfile,
+  profile: CaptainProfile?,
   myOrdersState: UiState<List<HassaOrder>>,
   settlementsState: UiState<List<SettlementRecord>>,
   isAr: Boolean,
+  onGoRegister: () -> Unit,
+  onRetry: () -> Unit,
 ) {
   val completed = (myOrdersState as? UiState.Success)?.data?.filter { it.status == OrderStatus.DELIVERED.name } ?: emptyList()
-  val totalEarned = completed.sumOf { it.captainEarningIqd }.coerceAtLeast(profile.totalEarningsIqd)
+  val totalEarned = completed.sumOf { it.captainEarningIqd }.coerceAtLeast(profile?.totalEarningsIqd ?: 0L)
 
   LazyColumn(
+    modifier = Modifier.fillMaxSize(),
     contentPadding = PaddingValues(HassaSpacing.lg),
     verticalArrangement = Arrangement.spacedBy(HassaSpacing.md),
   ) {
+    if (profile == null) {
+      item {
+        HassaEmptyState(
+          title = if (isAr) "سجّل ككابتن لتفعيل الأرباح" else "Register as Captain",
+          message = if (isAr) "أكمل بيانات مركبتك من تبويب الطلبات ليتم احتساب أرباحك وتسوياتك." else "Complete registration on the Orders tab to track earnings.",
+          ctaText = if (isAr) "الانتقال لتسجيل الكابتن" else "Register Now",
+          onCtaClick = onGoRegister,
+        )
+      }
+    }
     item {
       Row(horizontalArrangement = Arrangement.spacedBy(HassaSpacing.md)) {
         HassaStatCard(
@@ -543,12 +612,12 @@ private fun CaptainEarningsTab(
     }
     when (settlementsState) {
       is UiState.Loading -> item { HassaSkeletonList(count = 2) }
-      is UiState.Error -> item { HassaErrorState("خطأ", settlementsState.message, {}) }
+      is UiState.Error -> item { HassaErrorState("خطأ في المستحقات", settlementsState.message, onRetry = onRetry) }
       is UiState.Success -> {
         if (settlementsState.data.isEmpty()) {
           item { HassaEmptyState("لا توجد تسويات مالية مسجلة بعد", "ستظهر هنا التسويات الصادرة من الإدارة المالية.") }
         } else {
-          items(settlementsState.data, key = { it.id }) { s ->
+          itemsIndexed(settlementsState.data, key = { idx, s -> s.id.ifBlank { "settle_$idx" } }) { _, s ->
             HassaCard {
               Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("صافي المستحق: ${HassaPricingEngine.formatIqd(s.netPayoutIqd, isAr)}", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
@@ -565,36 +634,57 @@ private fun CaptainEarningsTab(
 
 @Composable
 private fun CaptainVehicleAndSupportTab(
-  profile: CaptainProfile,
+  profile: CaptainProfile?,
   ticketsState: UiState<List<SupportTicket>>,
   themeMode: ThemeModePreference,
   language: AppLanguage,
+  onGoRegister: () -> Unit,
   onSubmitTicket: (String, String, String) -> Unit,
   onCycleThemeMode: () -> Unit,
   onToggleLanguage: () -> Unit,
   onSignOut: () -> Unit,
+  onRetry: () -> Unit,
 ) {
-  val vt = VehicleType.fromRaw(profile.vehicleType)
   var subject by remember { mutableStateOf("") }
   var message by remember { mutableStateOf("") }
   val isAr = language == AppLanguage.ARABIC
 
   LazyColumn(
+    modifier = Modifier.fillMaxSize(),
     contentPadding = PaddingValues(HassaSpacing.lg),
     verticalArrangement = Arrangement.spacedBy(HassaSpacing.md),
   ) {
     item {
-      HassaCard {
-        Text("ملف المركبة المعتمد", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold))
-        Spacer(Modifier.height(8.dp))
-        Text("النوع: ${vt.labelAr} (${profile.vehiclePlate})", style = MaterialTheme.typography.bodyMedium)
-        Text("سعة الحمولة والوزن الأقصى: ${profile.maxWeightKg} كغم — ${profile.maxVolumeLabel}", style = MaterialTheme.typography.bodySmall)
-        Text("الطلبات المناسبة: ${vt.suitableOrdersAr}", style = MaterialTheme.typography.bodySmall)
-        Spacer(Modifier.height(8.dp))
-        HassaStatusBadge(
-          text = if (profile.vehicleApproved) "المركبة معتمدة من الإدارة" else "بانتظار اعتماد المركبة",
-          tone = if (profile.vehicleApproved) BadgeTone.SUCCESS else BadgeTone.WARNING,
-        )
+      if (profile == null) {
+        HassaCard {
+          Text("ملف المركبة", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold))
+          Spacer(Modifier.height(6.dp))
+          Text(
+            text = if (isAr) "لم تُسجّل مركبة بعد. يمكنك إدخال بياناتك ومركبتك من تبويب الطلبات." else "No vehicle registered yet. Complete registration from the Orders tab.",
+            style = MaterialTheme.typography.bodySmall,
+            color = LocalHassaColors.current.textSecondary,
+          )
+          Spacer(Modifier.height(HassaSpacing.md))
+          HassaPrimaryButton(
+            text = if (isAr) "الذهاب لتسجيل المركبة" else "Register Vehicle",
+            onClick = onGoRegister,
+            modifier = Modifier.fillMaxWidth(),
+          )
+        }
+      } else {
+        val vt = VehicleType.fromRaw(profile.vehicleType)
+        HassaCard {
+          Text("ملف المركبة المعتمد", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold))
+          Spacer(Modifier.height(8.dp))
+          Text("النوع: ${vt.labelAr} (${profile.vehiclePlate})", style = MaterialTheme.typography.bodyMedium)
+          Text("سعة الحمولة والوزن الأقصى: ${profile.maxWeightKg} كغم — ${profile.maxVolumeLabel}", style = MaterialTheme.typography.bodySmall)
+          Text("الطلبات المناسبة: ${vt.suitableOrdersAr}", style = MaterialTheme.typography.bodySmall)
+          Spacer(Modifier.height(8.dp))
+          HassaStatusBadge(
+            text = if (profile.vehicleApproved) "المركبة معتمدة من الإدارة" else "بانتظار اعتماد المركبة",
+            tone = if (profile.vehicleApproved) BadgeTone.SUCCESS else BadgeTone.WARNING,
+          )
+        }
       }
     }
     item {
@@ -620,9 +710,23 @@ private fun CaptainVehicleAndSupportTab(
             }
           },
         )
-        if (ticketsState is UiState.Success && ticketsState.data.isNotEmpty()) {
-          Spacer(Modifier.height(8.dp))
-          ticketsState.data.forEach { t -> Text("• ${t.subject} (${formatTicketStatus(t.status, isAr)})", style = MaterialTheme.typography.bodySmall) }
+        when (ticketsState) {
+          is UiState.Loading -> {
+            Spacer(Modifier.height(8.dp))
+            HassaSkeletonList(count = 1)
+          }
+          is UiState.Error -> {
+            Spacer(Modifier.height(8.dp))
+            HassaErrorState("تعذر تحميل التذاكر", ticketsState.message, onRetry = onRetry)
+          }
+          is UiState.Success -> {
+            if (ticketsState.data.isNotEmpty()) {
+              Spacer(Modifier.height(8.dp))
+              ticketsState.data.forEach { t ->
+                Text("• ${t.subject} (${formatTicketStatus(t.status, isAr)})", style = MaterialTheme.typography.bodySmall)
+              }
+            }
+          }
         }
       }
     }
