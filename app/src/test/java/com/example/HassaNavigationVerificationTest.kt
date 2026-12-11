@@ -172,4 +172,28 @@ class HassaNavigationVerificationTest {
     val portalText = readFeatureFile("app/src/main/java/com/example/MainActivity.kt")
     assertTrue(portalText.contains("HassaLaunchSplashOverlay"))
   }
+
+  @Test
+  fun storeLogoUploadAndCrossAppDisplayAreWired() {
+    val store = com.hassa.shared.models.MerchantStore(
+      ownerUid = "owner_1",
+      ownerName = "أبو زيد",
+      storeName = "مطعم دجلة",
+      phone = "07711112222",
+      address = "القيارة",
+      logoUrl = "data:image/jpeg;base64,storelogo",
+    )
+    assertEquals("data:image/jpeg;base64,storelogo", store.toCreateMap()["logoUrl"])
+
+    val merchantText = readFeatureFile("shared/src/main/java/com/hassa/feature/merchant/MerchantScreens.kt")
+    assertTrue(merchantText.contains("pick_store_logo_button"))
+    assertTrue(merchantText.contains("updateStoreLogo"))
+
+    val customerText = readFeatureFile("shared/src/main/java/com/hassa/feature/customer/CustomerScreens.kt")
+    assertTrue(customerText.contains("store.logoUrl"))
+    assertTrue(customerText.contains("merchant.logoUrl"))
+
+    val adminText = readFeatureFile("shared/src/main/java/com/hassa/feature/admin/AdminScreens.kt")
+    assertTrue(adminText.contains("store.logoUrl"))
+  }
 }

@@ -5,6 +5,12 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -190,6 +196,7 @@ fun CustomerAppRoot(
   val profile by vm.userProfile.collectAsStateWithLifecycle()
 
   var selectedTab by rememberSaveable { mutableStateOf("home") }
+  val navigateToTab: (String) -> Unit = { selectedTab = it }
   var showCartSheet by remember { mutableStateOf(false) }
   var trackedOrder by remember { mutableStateOf<HassaOrder?>(null) }
   var inspectedProduct by remember { mutableStateOf<ProductItem?>(null) }
@@ -294,37 +301,45 @@ fun CustomerAppRoot(
         message = platformConfig?.maintenanceMessageAr.orEmpty(),
       )
       Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-        when {
-          selectedMerchant != null -> {
-            MerchantStorefrontView(
-              merchant = selectedMerchant!!,
-              productsState = productsState,
-              offers = offers,
-              isFavorite = selectedMerchant!!.id in favorites,
-              isAr = isAr,
-              onToggleFavorite = { vm.toggleFavorite(selectedMerchant!!.id) },
-              onInspectProduct = { inspectedProduct = it },
-              onAddToCart = { product -> vm.addToCart(selectedMerchant!!, product) },
-              onRetry = vm::retry,
-            )
-          }
-          trackedOrder != null -> {
-            val liveOrder = (ordersState as? UiState.Success)?.data?.firstOrNull { it.id == trackedOrder!!.id } ?: trackedOrder!!
-            val allStores = (merchantsState as? UiState.Success)?.data.orEmpty()
-            OrderTrackingDetailView(
-              order = liveOrder,
-              isSubmitting = isSubmitting,
-              isAr = isAr,
-              onCancelOrder = { vm.cancelOrder(liveOrder.id) },
-              onReorder = {
-                vm.openStoreForReorder(liveOrder, allStores) {
-                  trackedOrder = null
-                }
-              },
-              onRateOrder = { rating, review -> vm.rateOrder(liveOrder.id, rating, review) },
-            )
-          }
-          else -> when (selectedTab) {
+        AnimatedContent(
+          targetState = Triple(selectedMerchant, trackedOrder, selectedTab),
+          contentKey = { (m, o, t) -> "${m?.id}_${o?.id}_$t" },
+          transitionSpec = {
+            fadeIn(tween(200, easing = FastOutSlowInEasing)) togetherWith fadeOut(tween(140))
+          },
+          label = "customer_route_transition",
+        ) { (curMerchant, curTrackedOrder, selectedTab) ->
+          when {
+            curMerchant != null -> {
+              MerchantStorefrontView(
+                merchant = curMerchant,
+                productsState = productsState,
+                offers = offers,
+                isFavorite = curMerchant.id in favorites,
+                isAr = isAr,
+                onToggleFavorite = { vm.toggleFavorite(curMerchant.id) },
+                onInspectProduct = { inspectedProduct = it },
+                onAddToCart = { product -> vm.addToCart(curMerchant, product) },
+                onRetry = vm::retry,
+              )
+            }
+            curTrackedOrder != null -> {
+              val liveOrder = (ordersState as? UiState.Success)?.data?.firstOrNull { it.id == curTrackedOrder.id } ?: curTrackedOrder
+              val allStores = (merchantsState as? UiState.Success)?.data.orEmpty()
+              OrderTrackingDetailView(
+                order = liveOrder,
+                isSubmitting = isSubmitting,
+                isAr = isAr,
+                onCancelOrder = { vm.cancelOrder(liveOrder.id) },
+                onReorder = {
+                  vm.openStoreForReorder(liveOrder, allStores) {
+                    trackedOrder = null
+                  }
+                },
+                onRateOrder = { rating, review -> vm.rateOrder(liveOrder.id, rating, review) },
+              )
+            }
+            else -> when (selectedTab) {
             "home" -> CustomerHomeTab(
               selectedZone = selectedZone,
               activeZones = activeZones,
@@ -343,7 +358,7 @@ fun CustomerAppRoot(
               onToggleFavoritesOnly = vm::toggleFavoritesOnlyFilter,
               onOpenMerchant = vm::openMerchant,
               onToggleFavorite = vm::toggleFavorite,
-              onOpenCustomRequest = { selectedTab = "custom" },
+              onOpenCustomRequest = { navigateToTab("custom") },
               onRetry = vm::retry,
             )
             "categories" -> CustomerCategoriesTab(
@@ -372,7 +387,7 @@ fun CustomerAppRoot(
               ordersState = ordersState,
               isAr = isAr,
               onTrackOrder = { trackedOrder = it },
-              onExploreStores = { selectedTab = "home" },
+              onExploreStores = { navigateToTab("home") },
               onRetry = vm::retry,
             )
             else -> CustomerAccountTab(
@@ -390,6 +405,7 @@ fun CustomerAppRoot(
               onToggleLanguage = onToggleLanguage,
               onSignOut = onSignOut,
             )
+            }
           }
         }
       }
@@ -670,17 +686,15 @@ private fun MerchantRowCard(
       verticalAlignment = Alignment.CenterVertically,
     ) {
       Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-        Surface(
-          color = HassaPalette.PrimaryYellow.copy(alpha = 0.2f),
-          shape = RoundedCornerShape(12.dp),
-        ) {
-          Icon(
-            Icons.Default.Storefront,
-            contentDescription = null,
-            tint = colors.textPrimary,
-            modifier = Modifier.padding(12.dp).size(26.dp),
-          )
-        }
+        HassaAsyncOrDataImage(
+          imageSource = store.logoUrl,
+          contentDescription = store.storeName,
+          fallbackIcon = Icons.Default.Storefront,
+          modifier = Modifier
+            .size(56.dp)
+            .clip(RoundedCornerShape(14.dp)),
+          placeholderBg = HassaPalette.PrimaryYellow.copy(alpha = 0.2f),
+        )
         Spacer(Modifier.width(HassaSpacing.md))
         Column(modifier = Modifier.weight(1f)) {
           Text(
@@ -741,6 +755,16 @@ private fun MerchantStorefrontView(
           horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically,
         ) {
+          HassaAsyncOrDataImage(
+            imageSource = merchant.logoUrl,
+            contentDescription = merchant.storeName,
+            fallbackIcon = Icons.Default.Storefront,
+            modifier = Modifier
+              .size(64.dp)
+              .clip(RoundedCornerShape(14.dp)),
+            placeholderBg = HassaPalette.PrimaryYellow.copy(alpha = 0.2f),
+          )
+          Spacer(Modifier.width(HassaSpacing.md))
           Column(modifier = Modifier.weight(1f)) {
             Text(merchant.storeName, style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold))
             Text("${merchant.address} • ${NinevehZone.fromId(merchant.zoneId).let { if (isAr) it.nameAr else it.nameEn }}", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)

@@ -290,6 +290,7 @@ class HassaRepository(
       val docRef = db.collection("merchants").document()
       val payload = store.copy(
         ownerUid = uid,
+        logoUrl = store.logoUrl.trim().take(120_000),
         approvalStatus = if (forceApproved) ApprovalStatus.APPROVED.name else ApprovalStatus.PENDING.name,
       ).toCreateMap()
       docRef.set(payload).await()
@@ -298,6 +299,24 @@ class HassaRepository(
       throw e
     } catch (e: Exception) {
       handleFirestoreError(e, OperationType.CREATE, "merchants")
+      Result.failure(e)
+    }
+  }
+
+  suspend fun updateMerchantLogo(merchantId: String, logoUrl: String): Result<Unit> {
+    return try {
+      requireUserId()
+      db.collection("merchants").document(merchantId).update(
+        mapOf(
+          "logoUrl" to logoUrl.trim().take(120_000),
+          "updatedAt" to FieldValue.serverTimestamp(),
+        ),
+      ).await()
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, "merchants/$merchantId")
       Result.failure(e)
     }
   }

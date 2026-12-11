@@ -99,6 +99,7 @@
         "phone": { "type": "string" },
         "description": { "type": "string" },
         "workingHours": { "type": "string" },
+        "logoUrl": { "type": "string" },
         "openNow": { "type": "boolean" },
         "approvalStatus": { "type": "string", "enum": ["PENDING", "APPROVED", "SUSPENDED", "REJECTED"] },
         "ratingAvg": { "type": "number" },

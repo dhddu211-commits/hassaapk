@@ -1,7 +1,7 @@
 package com.hassa.shared.designsystem
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -12,11 +12,8 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -105,6 +102,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hassa.shared.R
 import com.hassa.shared.core.OrderStatus
+import kotlinx.coroutines.delay
 
 @Composable
 fun HassaPrimaryButton(
@@ -403,11 +401,11 @@ fun HassaLivePulseBadge(
 ) {
   val colors = LocalHassaColors.current
   val infinite = rememberInfiniteTransition(label = "live_pulse")
-  val pulseScale by infinite.animateFloat(
-    initialValue = 0.85f,
-    targetValue = 1.35f,
-    animationSpec = infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-    label = "pulse_scale",
+  val pulsePhase by infinite.animateFloat(
+    initialValue = 0f,
+    targetValue = 1f,
+    animationSpec = infiniteRepeatable(tween(1300, easing = FastOutSlowInEasing), RepeatMode.Restart),
+    label = "pulse_phase",
   )
   val dotColor = if (isLive) colors.success else colors.warning
   Surface(
@@ -418,15 +416,24 @@ fun HassaLivePulseBadge(
     Row(
       modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
       verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(6.dp),
+      horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-      Box(
-        modifier = Modifier
-          .size(8.dp)
-          .scale(if (isLive) pulseScale else 1f)
-          .clip(CircleShape)
-          .background(dotColor),
-      )
+      androidx.compose.foundation.Canvas(modifier = Modifier.size(14.dp)) {
+        val center = androidx.compose.ui.geometry.Offset(size.width / 2f, size.height / 2f)
+        if (isLive) {
+          val haloRadius = (3.5.dp + 3.5.dp * pulsePhase).toPx()
+          drawCircle(
+            color = dotColor.copy(alpha = (1f - pulsePhase) * 0.45f),
+            radius = haloRadius,
+            center = center,
+          )
+        }
+        drawCircle(
+          color = dotColor,
+          radius = 3.5.dp.toPx(),
+          center = center,
+        )
+      }
       Text(
         text = text,
         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
@@ -486,15 +493,22 @@ fun HassaAnimatedEntrance(
   index: Int = 0,
   content: @Composable () -> Unit,
 ) {
-  var visible by remember { mutableStateOf(false) }
-  LaunchedEffect(Unit) { visible = true }
-  val delayMs = (index.coerceAtMost(8) * 35)
-  AnimatedVisibility(
-    visible = visible,
-    enter = fadeIn(tween(260, delayMillis = delayMs)) + slideInVertically(
-      animationSpec = tween(280, delayMillis = delayMs, easing = FastOutSlowInEasing),
-      initialOffsetY = { it / 10 },
-    ),
+  val progress = remember { Animatable(0f) }
+  LaunchedEffect(Unit) {
+    if (index in 1..3) {
+      delay(index * 36L)
+    }
+    progress.animateTo(
+      targetValue = 1f,
+      animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+    )
+  }
+  Box(
+    modifier = Modifier.graphicsLayer {
+      val v = progress.value.coerceIn(0f, 1f)
+      alpha = v
+      translationY = (1f - v) * 14f
+    },
   ) {
     content()
   }
@@ -572,11 +586,11 @@ fun HassaOrderTimelineStepper(
   val colors = LocalHassaColors.current
   val steps = remember { OrderStatus.trackingTimeline() }
   val infinite = rememberInfiniteTransition(label = "step_pulse")
-  val activeScale by infinite.animateFloat(
-    initialValue = 1f,
-    targetValue = 1.18f,
-    animationSpec = infiniteRepeatable(tween(750, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-    label = "active_step_scale",
+  val ringPhase by infinite.animateFloat(
+    initialValue = 0f,
+    targetValue = 1f,
+    animationSpec = infiniteRepeatable(tween(1400, easing = FastOutSlowInEasing), RepeatMode.Restart),
+    label = "active_step_ring",
   )
 
   Column(modifier = modifier.fillMaxWidth()) {
@@ -589,31 +603,43 @@ fun HassaOrderTimelineStepper(
         verticalAlignment = Alignment.Top,
       ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-          Surface(
-            color = when {
-              isCurrent -> HassaPalette.PrimaryYellow
-              reached -> colors.success
-              else -> colors.surfaceVariant
-            },
-            shape = CircleShape,
-            modifier = Modifier
-              .size(26.dp)
-              .scale(if (isCurrent) activeScale else 1f),
+          Box(
+            modifier = Modifier.size(32.dp),
+            contentAlignment = Alignment.Center,
           ) {
-            Box(contentAlignment = Alignment.Center) {
-              if (reached) {
-                Icon(
-                  imageVector = Icons.Default.Check,
-                  contentDescription = null,
-                  tint = if (isCurrent) HassaPalette.Navy else Color.White,
-                  modifier = Modifier.size(15.dp),
+            if (isCurrent) {
+              Canvas(modifier = Modifier.fillMaxSize()) {
+                val radius = (12.dp + 4.dp * ringPhase).toPx()
+                drawCircle(
+                  color = HassaPalette.PrimaryYellow.copy(alpha = (1f - ringPhase) * 0.45f),
+                  radius = radius,
                 )
-              } else {
-                Text(
-                  text = "${idx + 1}",
-                  style = MaterialTheme.typography.labelSmall,
-                  color = colors.textSecondary,
-                )
+              }
+            }
+            Surface(
+              color = when {
+                isCurrent -> HassaPalette.PrimaryYellow
+                reached -> colors.success
+                else -> colors.surfaceVariant
+              },
+              shape = CircleShape,
+              modifier = Modifier.size(24.dp),
+            ) {
+              Box(contentAlignment = Alignment.Center) {
+                if (reached) {
+                  Icon(
+                    imageVector = Icons.Default.Check,
+                    contentDescription = null,
+                    tint = if (isCurrent) HassaPalette.Navy else Color.White,
+                    modifier = Modifier.size(14.dp),
+                  )
+                } else {
+                  Text(
+                    text = "${idx + 1}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.textSecondary,
+                  )
+                }
               }
             }
           }
@@ -621,13 +647,13 @@ fun HassaOrderTimelineStepper(
             Box(
               modifier = Modifier
                 .width(2.dp)
-                .height(22.dp)
+                .height(20.dp)
                 .background(if (currentStatus.stepIndex > step.stepIndex) colors.success else colors.outline),
             )
           }
         }
         Spacer(Modifier.width(12.dp))
-        Column(modifier = Modifier.padding(top = 2.dp, bottom = if (isLast) 0.dp else 10.dp)) {
+        Column(modifier = Modifier.padding(top = 4.dp, bottom = if (isLast) 0.dp else 8.dp)) {
           Text(
             text = if (isAr) step.labelAr else step.labelEn,
             style = MaterialTheme.typography.bodyMedium.copy(
@@ -882,8 +908,8 @@ fun HassaAdaptiveScaffold(
             navItems.forEach { item ->
               val selected = item.id == selectedNavId
               val iconScale by animateFloatAsState(
-                targetValue = if (selected) 1.15f else 1f,
-                animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                targetValue = if (selected) 1.07f else 1f,
+                animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium),
                 label = "nav_icon_${item.id}",
               )
               NavigationBarItem(
@@ -961,15 +987,7 @@ fun HassaAdaptiveScaffold(
             contentAlignment = Alignment.TopCenter,
           ) {
             Box(modifier = Modifier.widthIn(max = 900.dp).fillMaxSize()) {
-              AnimatedContent(
-                targetState = selectedNavId,
-                transitionSpec = {
-                  fadeIn(tween(210)) togetherWith fadeOut(tween(150))
-                },
-                label = "scaffold_tab_transition",
-              ) { _ ->
-                content(PaddingValues(0.dp))
-              }
+              content(PaddingValues(0.dp))
             }
           }
         }

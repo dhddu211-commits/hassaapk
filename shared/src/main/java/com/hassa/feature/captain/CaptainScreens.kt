@@ -4,6 +4,12 @@ import android.Manifest
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -135,6 +141,7 @@ fun CaptainAppRoot(
   val isBusy by vm.isBusy.collectAsStateWithLifecycle()
 
   var selectedTab by rememberSaveable { mutableStateOf("dispatch") }
+  val navigateToTab: (String) -> Unit = { selectedTab = it }
   val snackbarHostState = remember { SnackbarHostState() }
 
   LaunchedEffect(actionMessage) {
@@ -181,7 +188,14 @@ fun CaptainAppRoot(
         message = platformConfig?.maintenanceMessageAr.orEmpty(),
       )
       Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-        when (selectedTab) {
+        AnimatedContent(
+          targetState = selectedTab,
+          transitionSpec = {
+            fadeIn(tween(200, easing = FastOutSlowInEasing)) togetherWith fadeOut(tween(140))
+          },
+          label = "captain_tab_transition",
+        ) { selectedTab ->
+          when (selectedTab) {
       "dispatch" -> {
         when (val state = profileState) {
           is UiState.Loading -> HassaSkeletonList()
@@ -232,7 +246,7 @@ fun CaptainAppRoot(
                 title = if (isAr) "أكمل تسجيل الكابتن أولاً" else "Complete Captain Registration",
                 message = if (isAr) "سجّل بياناتك ومركبتك من تبويب الطلبات ليبدأ احتساب سجل التوصيلات." else "Register your vehicle on the Orders tab to view delivery history.",
                 ctaText = if (isAr) "الانتقال لتسجيل الكابتن" else "Go to Registration",
-                onCtaClick = { selectedTab = "dispatch" },
+                onCtaClick = { navigateToTab("dispatch") },
                 modifier = Modifier.fillMaxSize(),
               )
             } else {
@@ -251,7 +265,7 @@ fun CaptainAppRoot(
         myOrdersState = myOrdersState,
         settlementsState = settlementsState,
         isAr = isAr,
-        onGoRegister = { selectedTab = "dispatch" },
+        onGoRegister = { navigateToTab("dispatch") },
         onRetry = vm::retry,
       )
 
@@ -260,14 +274,15 @@ fun CaptainAppRoot(
         ticketsState = ticketsState,
         themeMode = themeMode,
         language = language,
-        onGoRegister = { selectedTab = "dispatch" },
+        onGoRegister = { navigateToTab("dispatch") },
         onSubmitTicket = vm::submitSupportTicket,
         onCycleThemeMode = onCycleThemeMode,
         onToggleLanguage = onToggleLanguage,
         onSignOut = onSignOut,
         onRetry = vm::retry,
       )
-    }
+          }
+        }
       }
     }
   }

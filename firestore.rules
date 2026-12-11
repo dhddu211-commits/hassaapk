@@ -207,6 +207,7 @@ service cloud.firestore {
         && data.phone is string && data.phone.size() >= 5 && data.phone.size() <= 30
         && (!('description' in data) || (data.description is string && data.description.size() <= 500))
         && (!('workingHours' in data) || (data.workingHours is string && data.workingHours.size() <= 100))
+        && (!('logoUrl' in data) || (data.logoUrl is string && data.logoUrl.size() <= 120000))
         && data.openNow is bool
         && data.approvalStatus in ['PENDING', 'APPROVED', 'SUSPENDED', 'REJECTED']
         && (!('ratingAvg' in data) || data.ratingAvg is number)
@@ -225,7 +226,7 @@ service cloud.firestore {
         && incoming().ownerUid == request.auth.uid
         && (incoming().approvalStatus == 'PENDING' || hasStaffRole(['SUPER_ADMIN', 'ADMIN', 'MERCHANT_MANAGER']))
         && incoming().keys().hasAll(['ownerUid', 'ownerName', 'storeName', 'categoryId', 'zoneId', 'address', 'phone', 'openNow', 'approvalStatus', 'createdAt', 'updatedAt'])
-        && incoming().keys().hasOnly(['ownerUid', 'ownerName', 'storeName', 'categoryId', 'zoneId', 'address', 'phone', 'description', 'workingHours', 'openNow', 'approvalStatus', 'ratingAvg', 'ratingCount', 'commissionPercent', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['ownerUid', 'ownerName', 'storeName', 'categoryId', 'zoneId', 'address', 'phone', 'description', 'workingHours', 'logoUrl', 'openNow', 'approvalStatus', 'ratingAvg', 'ratingCount', 'commissionPercent', 'createdAt', 'updatedAt'])
         && isValidMerchantStore(incoming());
       allow update: if isValidId(merchantId) && isSignedIn()
         && isValidMerchantStore(incoming())
@@ -233,10 +234,10 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && (
           (hasStaffRole(['SUPER_ADMIN', 'ADMIN', 'MERCHANT_MANAGER'])
-            && incoming().diff(existing()).affectedKeys().hasOnly(['ownerName', 'storeName', 'categoryId', 'zoneId', 'address', 'phone', 'description', 'workingHours', 'openNow', 'approvalStatus', 'commissionPercent', 'updatedAt']))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['ownerName', 'storeName', 'categoryId', 'zoneId', 'address', 'phone', 'description', 'workingHours', 'logoUrl', 'openNow', 'approvalStatus', 'commissionPercent', 'updatedAt']))
           || (existing().ownerUid == request.auth.uid
             && incoming().approvalStatus == existing().approvalStatus
-            && incoming().diff(existing()).affectedKeys().hasOnly(['ownerName', 'storeName', 'categoryId', 'zoneId', 'address', 'phone', 'description', 'workingHours', 'openNow', 'updatedAt']))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['ownerName', 'storeName', 'categoryId', 'zoneId', 'address', 'phone', 'description', 'workingHours', 'logoUrl', 'openNow', 'updatedAt']))
         );
       allow delete: if isValidId(merchantId) && isSuperAdmin();
 

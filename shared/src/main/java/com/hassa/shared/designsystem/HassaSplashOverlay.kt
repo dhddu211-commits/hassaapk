@@ -1,12 +1,12 @@
 package com.hassa.shared.designsystem
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
@@ -17,11 +17,11 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -36,18 +36,17 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -56,6 +55,9 @@ import androidx.compose.ui.unit.dp
 import com.hassa.shared.R
 import com.hassa.shared.core.AppLanguage
 import com.hassa.shared.core.HassaAppTarget
+import kotlin.math.pow
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun HassaLaunchSplashOverlay(
@@ -64,50 +66,59 @@ fun HassaLaunchSplashOverlay(
   language: AppLanguage,
 ) {
   val isAr = language == AppLanguage.ARABIC
-  var entered by remember { mutableStateOf(false) }
-  LaunchedEffect(Unit) { entered = true }
 
-  val logoScale by animateFloatAsState(
-    targetValue = if (entered) 1f else 0.72f,
-    animationSpec = spring(
-      dampingRatio = Spring.DampingRatioMediumBouncy,
-      stiffness = Spring.StiffnessLow,
-    ),
-    label = "splash_logo_scale",
-  )
-  val textAlpha by animateFloatAsState(
-    targetValue = if (entered) 1f else 0f,
-    animationSpec = tween(550, delayMillis = 160, easing = FastOutSlowInEasing),
-    label = "splash_text_alpha",
-  )
+  val emblemProgress = remember { Animatable(0f) }
+  val textProgress = remember { Animatable(0f) }
 
-  val infinite = rememberInfiniteTransition(label = "hassa_splash_pulse")
-  val ring1 by infinite.animateFloat(
+  LaunchedEffect(visible) {
+    if (visible) {
+      launch {
+        emblemProgress.animateTo(
+          targetValue = 1f,
+          animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow,
+          ),
+        )
+      }
+      launch {
+        delay(120L)
+        textProgress.animateTo(
+          targetValue = 1f,
+          animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
+        )
+      }
+    }
+  }
+
+  val infinite = rememberInfiniteTransition(label = "hassa_splash_motion")
+  val halo1 by infinite.animateFloat(
     initialValue = 0f,
     targetValue = 1f,
-    animationSpec = infiniteRepeatable(tween(1700, easing = FastOutSlowInEasing), RepeatMode.Restart),
-    label = "ring1",
+    animationSpec = infiniteRepeatable(tween(1800, easing = FastOutSlowInEasing), RepeatMode.Restart),
+    label = "halo1",
   )
-  val ring2 by infinite.animateFloat(
+  val halo2 by infinite.animateFloat(
     initialValue = 0f,
     targetValue = 1f,
     animationSpec = infiniteRepeatable(
-      tween(1700, delayMillis = 600, easing = FastOutSlowInEasing),
+      tween(1800, delayMillis = 700, easing = FastOutSlowInEasing),
       RepeatMode.Restart,
     ),
-    label = "ring2",
+    label = "halo2",
   )
-  val barProgress by infinite.animateFloat(
-    initialValue = 0.12f,
-    targetValue = 0.94f,
-    animationSpec = infiniteRepeatable(tween(1150, easing = LinearEasing), RepeatMode.Reverse),
-    label = "bar_progress",
+  val sweepPhase by infinite.animateFloat(
+    initialValue = -0.45f,
+    targetValue = 1.15f,
+    animationSpec = infiniteRepeatable(tween(1200, easing = LinearEasing), RepeatMode.Restart),
+    label = "sweep_phase",
   )
 
   AnimatedVisibility(
     visible = visible,
-    enter = fadeIn(tween(180)),
-    exit = fadeOut(tween(420)) + scaleOut(targetScale = 1.06f, animationSpec = tween(420)),
+    enter = fadeIn(tween(160)),
+    exit = fadeOut(tween(340, easing = FastOutSlowInEasing)) +
+      scaleOut(targetScale = 1.03f, animationSpec = tween(340, easing = FastOutSlowInEasing)),
   ) {
     Box(
       modifier = Modifier
@@ -116,32 +127,13 @@ fun HassaLaunchSplashOverlay(
           Brush.verticalGradient(
             colors = listOf(
               HassaPalette.Navy,
-              Color(0xFF152447),
-              Color(0xFF0C152B),
+              Color(0xFF142242),
+              Color(0xFF0B1326),
             ),
           ),
         ),
       contentAlignment = Alignment.Center,
     ) {
-      Canvas(modifier = Modifier.fillMaxSize()) {
-        val center = Offset(size.width / 2f, size.height * 0.44f)
-        val baseRadius = size.minDimension * 0.17f
-        val maxExpand = size.minDimension * 0.28f
-
-        drawCircle(
-          color = HassaPalette.PrimaryYellow.copy(alpha = (1f - ring1) * 0.36f),
-          radius = baseRadius + maxExpand * ring1,
-          center = center,
-          style = Stroke(width = 3.dp.toPx()),
-        )
-        drawCircle(
-          color = HassaPalette.SecondaryTurquoise.copy(alpha = (1f - ring2) * 0.32f),
-          radius = baseRadius + maxExpand * ring2,
-          center = center,
-          style = Stroke(width = 2.dp.toPx()),
-        )
-      }
-
       Column(
         modifier = Modifier
           .fillMaxWidth()
@@ -149,31 +141,77 @@ fun HassaLaunchSplashOverlay(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
       ) {
-        Surface(
-          shape = CircleShape,
-          color = HassaPalette.PrimaryYellow.copy(alpha = 0.14f),
-          shadowElevation = 12.dp,
-          modifier = Modifier
-            .size(132.dp)
-            .scale(logoScale),
+        // Concentric pulse rings live inside the exact emblem Box so they always align around the logo center
+        Box(
+          modifier = Modifier.size(216.dp),
+          contentAlignment = Alignment.Center,
         ) {
-          Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(14.dp)) {
-            Image(
-              painter = painterResource(id = R.drawable.img_hassa_hero),
-              contentDescription = "هسّه",
-              contentScale = ContentScale.Crop,
-              modifier = Modifier
-                .fillMaxSize()
-                .clip(CircleShape),
+          Canvas(modifier = Modifier.fillMaxSize()) {
+            val center = Offset(size.width / 2f, size.height / 2f)
+            val startRadius = 62.dp.toPx()
+            val expandRange = 42.dp.toPx()
+
+            val alpha1 = (1f - halo1).pow(1.4f) * 0.44f * emblemProgress.value
+            val alpha2 = (1f - halo2).pow(1.4f) * 0.34f * emblemProgress.value
+
+            drawCircle(
+              color = HassaPalette.PrimaryYellow.copy(alpha = alpha1),
+              radius = startRadius + expandRange * halo1,
+              center = center,
+              style = Stroke(width = 2.5.dp.toPx()),
             )
+            drawCircle(
+              color = HassaPalette.SecondaryTurquoise.copy(alpha = alpha2),
+              radius = startRadius + expandRange * halo2,
+              center = center,
+              style = Stroke(width = 2.dp.toPx()),
+            )
+          }
+
+          Surface(
+            shape = CircleShape,
+            color = Color(0xFF1A2B52),
+            shadowElevation = 14.dp,
+            modifier = Modifier
+              .size(126.dp)
+              .graphicsLayer {
+                val scale = 0.80f + (0.20f * emblemProgress.value)
+                scaleX = scale
+                scaleY = scale
+                alpha = emblemProgress.value.coerceIn(0f, 1f)
+              }
+              .border(
+                width = 2.dp,
+                brush = Brush.linearGradient(
+                  listOf(
+                    HassaPalette.PrimaryYellow.copy(alpha = 0.85f),
+                    HassaPalette.SecondaryTurquoise.copy(alpha = 0.65f),
+                  ),
+                ),
+                shape = CircleShape,
+              ),
+          ) {
+            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(10.dp)) {
+              Image(
+                painter = painterResource(id = R.drawable.img_hassa_hero),
+                contentDescription = "هسّه",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                  .fillMaxSize()
+                  .clip(CircleShape),
+              )
+            }
           }
         }
 
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(12.dp))
 
         Column(
           horizontalAlignment = Alignment.CenterHorizontally,
-          modifier = Modifier.alpha(textAlpha),
+          modifier = Modifier.graphicsLayer {
+            alpha = textProgress.value.coerceIn(0f, 1f)
+            translationY = (1f - textProgress.value) * 24f
+          },
         ) {
           Text(
             text = if (isAr) appTarget.titleAr else appTarget.titleEn,
@@ -196,25 +234,35 @@ fun HassaLaunchSplashOverlay(
             textAlign = TextAlign.Center,
           )
 
-          Spacer(Modifier.height(28.dp))
+          Spacer(Modifier.height(26.dp))
 
-          Box(
+          // Clean directional sweeping shimmer loader
+          Canvas(
             modifier = Modifier
-              .width(180.dp)
-              .height(6.dp)
-              .clip(RoundedCornerShape(999.dp))
-              .background(HassaPalette.White.copy(alpha = 0.14f)),
+              .width(188.dp)
+              .height(5.dp)
+              .clip(RoundedCornerShape(999.dp)),
           ) {
-            Box(
-              modifier = Modifier
-                .fillMaxWidth(barProgress)
-                .fillMaxHeight()
-                .clip(RoundedCornerShape(999.dp))
-                .background(
-                  Brush.horizontalGradient(
-                    listOf(HassaPalette.SecondaryTurquoise, HassaPalette.PrimaryYellow),
-                  ),
+            drawRoundRect(
+              color = HassaPalette.White.copy(alpha = 0.14f),
+              cornerRadius = CornerRadius(size.height / 2f, size.height / 2f),
+            )
+            val indicatorWidth = size.width * 0.42f
+            val leftX = size.width * sweepPhase
+            drawRoundRect(
+              brush = Brush.horizontalGradient(
+                colors = listOf(
+                  HassaPalette.SecondaryTurquoise.copy(alpha = 0.25f),
+                  HassaPalette.SecondaryTurquoise,
+                  HassaPalette.PrimaryYellow,
+                  HassaPalette.PrimaryYellow.copy(alpha = 0.25f),
                 ),
+                startX = leftX,
+                endX = leftX + indicatorWidth,
+              ),
+              topLeft = Offset(leftX, 0f),
+              size = Size(indicatorWidth, size.height),
+              cornerRadius = CornerRadius(size.height / 2f, size.height / 2f),
             )
           }
         }

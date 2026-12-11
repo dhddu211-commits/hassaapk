@@ -1,6 +1,12 @@
 package com.hassa.feature.admin
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -153,6 +159,7 @@ fun AdminAppRoot(
   val isBusy by vm.isBusy.collectAsStateWithLifecycle()
 
   var selectedTab by rememberSaveable { mutableStateOf("dashboard") }
+  val navigateToTab: (String) -> Unit = { selectedTab = it }
   var opsSection by rememberSaveable { mutableStateOf("orders") }
   var editingStaff by remember { mutableStateOf<AdminMember?>(null) }
   var showAddStaffDialog by remember { mutableStateOf(false) }
@@ -231,8 +238,15 @@ fun AdminAppRoot(
       }
     },
   ) {
-    if (!hasStaffAccess) {
-      when (selectedTab) {
+    AnimatedContent(
+      targetState = selectedTab,
+      transitionSpec = {
+        fadeIn(tween(200, easing = FastOutSlowInEasing)) togetherWith fadeOut(tween(140))
+      },
+      label = "admin_tab_transition",
+    ) { selectedTab ->
+      if (!hasStaffAccess) {
+        when (selectedTab) {
         "gov" -> {
           LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -359,16 +373,14 @@ fun AdminAppRoot(
               title = "صلاحيات الإدارة مطلوبة",
               message = "هذا القسم مخصص لحسابات فريق إدارة هسّه المفعّلة.",
               ctaText = "العودة لشاشة القيادة",
-              onCtaClick = { selectedTab = "dashboard" },
+              onCtaClick = { navigateToTab("dashboard") },
               modifier = Modifier.fillMaxSize(),
             )
           }
         }
       }
-      return@HassaAdaptiveScaffold
-    }
-
-    when (selectedTab) {
+      } else {
+        when (selectedTab) {
       "dashboard" -> {
         val orders = (ordersState as? UiState.Success)?.data.orEmpty()
         val filteredOrders = vm.filterOrdersByTime(orders, timeFilter)
@@ -646,8 +658,30 @@ fun AdminAppRoot(
                   } else {
                     itemsIndexed(merchants, key = { idx, store -> store.id.ifBlank { "merch_$idx" } }) { _, store ->
                       HassaCard(modifier = Modifier.fillMaxWidth()) {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                          Text(store.storeName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Row(
+                          modifier = Modifier.fillMaxWidth(),
+                          horizontalArrangement = Arrangement.SpaceBetween,
+                          verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                          Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                          ) {
+                            HassaAsyncOrDataImage(
+                              imageSource = store.logoUrl,
+                              contentDescription = store.storeName,
+                              fallbackIcon = Icons.Default.Storefront,
+                              modifier = Modifier
+                                .size(50.dp)
+                                .clip(RoundedCornerShape(12.dp)),
+                              placeholderBg = HassaPalette.PrimaryYellow.copy(alpha = 0.2f),
+                            )
+                            Spacer(Modifier.width(HassaSpacing.md))
+                            Column(modifier = Modifier.weight(1f)) {
+                              Text(store.storeName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                              Text("${store.ownerName} • ${NinevehZone.fromId(store.zoneId).nameAr} • ${store.phone}", style = MaterialTheme.typography.bodySmall)
+                            }
+                          }
                           val tone = when (store.approvalStatus) {
                             ApprovalStatus.APPROVED.name -> BadgeTone.SUCCESS
                             ApprovalStatus.PENDING.name -> BadgeTone.WARNING
@@ -655,7 +689,6 @@ fun AdminAppRoot(
                           }
                           HassaStatusBadge(text = ApprovalStatus.fromRaw(store.approvalStatus).labelAr, tone = tone)
                         }
-                        Text("${store.ownerName} • ${NinevehZone.fromId(store.zoneId).nameAr} • ${store.phone}", style = MaterialTheme.typography.bodySmall)
                         Spacer(Modifier.height(8.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                           HassaPrimaryButton(
@@ -1008,6 +1041,8 @@ fun AdminAppRoot(
           }
         }
       }
+      }
+    }
     }
   }
 

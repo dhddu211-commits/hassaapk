@@ -455,6 +455,20 @@ test("Product imageUrl upload/update, CustomRequest photoUrl limits, and Custome
   const validImgUri = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/";
   const oversizedUri = "data:image/jpeg;base64," + "A".repeat(120005);
 
+  // Merchant updates store logoUrl (allowed) and rejects oversized logoUrl
+  await assertSucceeds(
+    merchantDb.collection("merchants").doc("merch_img").update({
+      logoUrl: validImgUri,
+      updatedAt: pastTs(700),
+    })
+  );
+  await assertFails(
+    merchantDb.collection("merchants").doc("merch_img").update({
+      logoUrl: oversizedUri,
+      updatedAt: pastTs(650),
+    })
+  );
+
   await assertSucceeds(
     merchantDb.collection("merchants").doc("merch_img").collection("products").doc("p_img").set({
       merchantId: "merch_img",

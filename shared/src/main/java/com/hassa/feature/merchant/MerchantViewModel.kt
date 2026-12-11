@@ -147,6 +147,7 @@ class MerchantViewModel(
     address: String,
     description: String,
     workingHours: String,
+    logoUrl: String = "",
   ) {
     viewModelScope.launch {
       _isBusy.value = true
@@ -160,6 +161,7 @@ class MerchantViewModel(
           address = address.trim(),
           description = description.trim(),
           workingHours = workingHours.trim(),
+          logoUrl = logoUrl.trim(),
           openNow = true,
         ),
       ).onSuccess {
@@ -167,6 +169,20 @@ class MerchantViewModel(
       }.onFailure {
         _actionMessage.value = it.unwrapFirestoreMessage("تعذر تسجيل المتجر")
       }
+      _isBusy.value = false
+    }
+  }
+
+  fun updateStoreLogo(merchantId: String, logoUrl: String) {
+    viewModelScope.launch {
+      _isBusy.value = true
+      repository.updateMerchantLogo(merchantId, logoUrl)
+        .onSuccess {
+          _actionMessage.value = if (logoUrl.isBlank()) "تمت إزالة شعار المتجر" else "تم تحديث شعار المتجر بنجاح"
+        }
+        .onFailure {
+          _actionMessage.value = it.unwrapFirestoreMessage("تعذر تحديث شعار المتجر")
+        }
       _isBusy.value = false
     }
   }

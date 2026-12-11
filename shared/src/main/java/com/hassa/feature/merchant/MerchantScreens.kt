@@ -4,6 +4,12 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -147,6 +153,7 @@ fun MerchantAppRoot(
   val isBusy by vm.isBusy.collectAsStateWithLifecycle()
 
   var selectedTab by rememberSaveable { mutableStateOf("orders") }
+  val navigateToTab: (String) -> Unit = { selectedTab = it }
   var showAddProductDialog by remember { mutableStateOf(false) }
   var editingProduct by remember { mutableStateOf<ProductItem?>(null) }
   var deletingProduct by remember { mutableStateOf<ProductItem?>(null) }
@@ -216,38 +223,47 @@ fun MerchantAppRoot(
         message = platformConfig?.maintenanceMessageAr.orEmpty(),
       )
       Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-        when (selectedTab) {
-          "orders" -> {
-            when (val sState = storesState) {
-              is UiState.Loading -> HassaSkeletonList()
-              is UiState.Error -> HassaErrorState(
-                title = if (isAr) "تعذر تحميل المتجر" else "Store Load Error",
-                message = sState.message,
-                onRetry = vm::retry,
-                modifier = Modifier.fillMaxSize(),
-              )
-              is UiState.Success -> {
-                val store = sState.data.firstOrNull()
-                if (store == null) {
-                  MerchantOnboardingScreen(
-                    isBusy = isBusy,
-                    isAr = isAr,
-                    onRegister = vm::registerStore,
-                    onSignOut = onSignOut,
-                  )
-                } else {
-                  MerchantOrdersTab(
-                    store = store,
-                    ordersState = ordersState,
-                    isAr = isAr,
-                    onToggleOpen = { vm.toggleStoreOpen(store.id, it) },
-                    onUpdateOrder = vm::updateOrderLifecycle,
-                    onRetry = vm::retry,
-                  )
+        AnimatedContent(
+          targetState = selectedTab,
+          transitionSpec = {
+            fadeIn(tween(200, easing = FastOutSlowInEasing)) togetherWith fadeOut(tween(140))
+          },
+          label = "merchant_tab_transition",
+        ) { selectedTab ->
+          when (selectedTab) {
+            "orders" -> {
+              when (val sState = storesState) {
+                is UiState.Loading -> HassaSkeletonList()
+                is UiState.Error -> HassaErrorState(
+                  title = if (isAr) "تعذر تحميل المتجر" else "Store Load Error",
+                  message = sState.message,
+                  onRetry = vm::retry,
+                  modifier = Modifier.fillMaxSize(),
+                )
+                is UiState.Success -> {
+                  val store = sState.data.firstOrNull()
+                  if (store == null) {
+                    MerchantOnboardingScreen(
+                      isBusy = isBusy,
+                      isAr = isAr,
+                      onRegister = vm::registerStore,
+                      onSignOut = onSignOut,
+                    )
+                  } else {
+                    MerchantOrdersTab(
+                      store = store,
+                      ordersState = ordersState,
+                      isBusy = isBusy,
+                      isAr = isAr,
+                      onToggleOpen = { vm.toggleStoreOpen(store.id, it) },
+                      onUpdateLogo = { logo -> vm.updateStoreLogo(store.id, logo) },
+                      onUpdateOrder = vm::updateOrderLifecycle,
+                      onRetry = vm::retry,
+                    )
+                  }
                 }
               }
             }
-          }
 
           "products" -> {
             when (val sState = storesState) {
@@ -265,7 +281,7 @@ fun MerchantAppRoot(
                     title = if (isAr) "سجّل متجرك أولاً" else "Register Your Store First",
                     message = if (isAr) "أكمل بيانات متجرك من تبويب الطلبات لتتمكن من إضافة المنتجات وإدارتها." else "Complete store registration on the Orders tab before adding products.",
                     ctaText = if (isAr) "تسجيل المتجر الآن" else "Register Store",
-                    onCtaClick = { selectedTab = "orders" },
+                    onCtaClick = { navigateToTab("orders") },
                     modifier = Modifier.fillMaxSize(),
                   )
                 } else {
@@ -299,7 +315,7 @@ fun MerchantAppRoot(
                     title = if (isAr) "سجّل متجرك أولاً" else "Register Your Store First",
                     message = if (isAr) "أكمل تسجيل متجرك أولاً لإنشاء العروض وكوبونات الخصم." else "Register your store first to launch promo codes and offers.",
                     ctaText = if (isAr) "تسجيل المتجر الآن" else "Register Store",
-                    onCtaClick = { selectedTab = "orders" },
+                    onCtaClick = { navigateToTab("orders") },
                     modifier = Modifier.fillMaxSize(),
                   )
                 } else {
@@ -320,13 +336,14 @@ fun MerchantAppRoot(
             settlementsState = settlementsState,
             themeMode = themeMode,
             language = language,
-            onGoRegister = { selectedTab = "orders" },
+            onGoRegister = { navigateToTab("orders") },
             onSubmitTicket = vm::submitSupportTicket,
             onCycleThemeMode = onCycleThemeMode,
             onToggleLanguage = onToggleLanguage,
             onSignOut = onSignOut,
             onRetry = vm::retry,
           )
+          }
         }
       }
     }
@@ -407,9 +424,13 @@ fun MerchantAppRoot(
 private fun MerchantOnboardingScreen(
   isBusy: Boolean,
   isAr: Boolean,
-  onRegister: (String, String, String, HassaCategory, NinevehZone, String, String, String) -> Unit,
+  onRegister: (String, String, String, HassaCategory, NinevehZone, String, String, String, String) -> Unit,
   onSignOut: () -> Unit,
 ) {
+  val context = LocalContext.current
+  val scope = rememberCoroutineScope()
+  val colors = LocalHassaColors.current
+
   var ownerName by remember { mutableStateOf("") }
   var storeName by remember { mutableStateOf("") }
   var phone by remember { mutableStateOf("") }
@@ -418,6 +439,20 @@ private fun MerchantOnboardingScreen(
   var hours by remember { mutableStateOf("08:00 - 23:30") }
   var selectedCat by remember { mutableStateOf(HassaCategory.RESTAURANTS) }
   var selectedZone by remember { mutableStateOf(NinevehZone.QAYYARAH) }
+  var logoDataUri by remember { mutableStateOf("") }
+  var isEncodingLogo by remember { mutableStateOf(false) }
+
+  val logoPickerLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.PickVisualMedia(),
+  ) { uri ->
+    if (uri != null) {
+      isEncodingLogo = true
+      scope.launch {
+        logoDataUri = HassaImageEncoder.encodeUriToDataUri(context, uri).orEmpty()
+        isEncodingLogo = false
+      }
+    }
+  }
 
   LazyColumn(
     modifier = Modifier.fillMaxSize(),
@@ -430,6 +465,58 @@ private fun MerchantOnboardingScreen(
           text = if (isAr) "تسجيل متجر أو مطعم جديد في هسّه" else "Register Merchant Store",
           style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
         )
+        Spacer(Modifier.height(HassaSpacing.md))
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(HassaSpacing.md),
+        ) {
+          if (isEncodingLogo) {
+            Box(
+              modifier = Modifier.size(72.dp),
+              contentAlignment = Alignment.Center,
+            ) {
+              CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+            }
+          } else {
+            HassaAsyncOrDataImage(
+              imageSource = logoDataUri,
+              contentDescription = storeName.ifBlank { if (isAr) "شعار المتجر" else "Store Logo" },
+              fallbackIcon = Icons.Default.Storefront,
+              modifier = Modifier
+                .size(72.dp)
+                .clip(RoundedCornerShape(16.dp)),
+              placeholderBg = HassaPalette.PrimaryYellow.copy(alpha = 0.2f),
+            )
+          }
+          Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+              text = if (isAr) "شعار المتجر (اختياري)" else "Store Logo (Optional)",
+              style = MaterialTheme.typography.labelLarge,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+              HassaSecondaryButton(
+                text = when {
+                  isEncodingLogo -> if (isAr) "جارٍ الضغط..." else "Compressing..."
+                  logoDataUri.isBlank() -> if (isAr) "رفع شعار المتجر" else "Upload Logo"
+                  else -> if (isAr) "تغيير الشعار" else "Change Logo"
+                },
+                icon = Icons.Default.PhotoLibrary,
+                enabled = !isEncodingLogo,
+                modifier = Modifier.weight(1f),
+                testTag = "pick_onboarding_store_logo_button",
+                onClick = {
+                  logoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                },
+              )
+              if (logoDataUri.isNotBlank()) {
+                IconButton(onClick = { logoDataUri = "" }) {
+                  Icon(Icons.Default.Close, contentDescription = "إزالة الشعار", tint = colors.error)
+                }
+              }
+            }
+          }
+        }
         Spacer(Modifier.height(HassaSpacing.md))
         HassaTextField(value = ownerName, onValueChange = { ownerName = it }, label = "اسم صاحب النشاط *")
         Spacer(Modifier.height(HassaSpacing.sm))
@@ -460,8 +547,9 @@ private fun MerchantOnboardingScreen(
         HassaPrimaryButton(
           text = "تسجيل المتجر وإرساله للاعتماد",
           loading = isBusy,
+          enabled = !isEncodingLogo,
           modifier = Modifier.fillMaxWidth().testTag("register_merchant_button"),
-          onClick = { onRegister(ownerName, storeName, phone, selectedCat, selectedZone, address, desc, hours) },
+          onClick = { onRegister(ownerName, storeName, phone, selectedCat, selectedZone, address, desc, hours, logoDataUri) },
         )
         Spacer(Modifier.height(HassaSpacing.sm))
         HassaSecondaryButton(text = "تسجيل الخروج", icon = Icons.Default.Logout, onClick = onSignOut, modifier = Modifier.fillMaxWidth())
@@ -474,14 +562,35 @@ private fun MerchantOnboardingScreen(
 private fun MerchantOrdersTab(
   store: MerchantStore,
   ordersState: UiState<List<HassaOrder>>,
+  isBusy: Boolean,
   isAr: Boolean,
   onToggleOpen: (Boolean) -> Unit,
+  onUpdateLogo: (String) -> Unit,
   onUpdateOrder: (String, OrderStatus, Boolean) -> Unit,
   onRetry: () -> Unit,
 ) {
+  val context = LocalContext.current
+  val scope = rememberCoroutineScope()
   val colors = LocalHassaColors.current
   val approval = ApprovalStatus.fromRaw(store.approvalStatus)
   var statusFilter by rememberSaveable { mutableStateOf("ALL") }
+  var isEncodingLogo by remember { mutableStateOf(false) }
+
+  // Zero-permission Photo Picker (Play Policy compliant) for updating store logo
+  val storeLogoPicker = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.PickVisualMedia(),
+  ) { uri ->
+    if (uri != null) {
+      isEncodingLogo = true
+      scope.launch {
+        val encoded = HassaImageEncoder.encodeUriToDataUri(context, uri)
+        isEncodingLogo = false
+        if (!encoded.isNullOrBlank()) {
+          onUpdateLogo(encoded)
+        }
+      }
+    }
+  }
 
   LazyColumn(
     modifier = Modifier.fillMaxSize(),
@@ -491,7 +600,21 @@ private fun MerchantOrdersTab(
     item {
       HassaAnimatedEntrance(index = 0) {
         HassaCard {
-          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            HassaAsyncOrDataImage(
+              imageSource = store.logoUrl,
+              contentDescription = store.storeName,
+              fallbackIcon = Icons.Default.Storefront,
+              modifier = Modifier
+                .size(64.dp)
+                .clip(RoundedCornerShape(14.dp)),
+              placeholderBg = HassaPalette.PrimaryYellow.copy(alpha = 0.2f),
+            )
+            Spacer(Modifier.width(HassaSpacing.md))
             Column(modifier = Modifier.weight(1f)) {
               Text(store.storeName, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold))
               Text("${NinevehZone.fromId(store.zoneId).nameAr} • ${store.workingHours}", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
@@ -504,6 +627,35 @@ private fun MerchantOrdersTab(
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
               Switch(checked = store.openNow, onCheckedChange = onToggleOpen)
               Text(if (store.openNow) "مفتوح" else "مغلق", style = MaterialTheme.typography.labelSmall)
+            }
+          }
+          Spacer(Modifier.height(HassaSpacing.sm))
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            HassaSecondaryButton(
+              text = when {
+                isEncodingLogo -> if (isAr) "جارٍ ضغط الشعار..." else "Compressing..."
+                store.logoUrl.isBlank() -> if (isAr) "رفع شعار المتجر" else "Upload Store Logo"
+                else -> if (isAr) "تغيير شعار المتجر" else "Change Store Logo"
+              },
+              icon = Icons.Default.PhotoLibrary,
+              enabled = !isEncodingLogo && !isBusy,
+              modifier = Modifier.weight(1f),
+              testTag = "pick_store_logo_button",
+              onClick = {
+                storeLogoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+              },
+            )
+            if (store.logoUrl.isNotBlank()) {
+              IconButton(
+                enabled = !isEncodingLogo && !isBusy,
+                onClick = { onUpdateLogo("") },
+              ) {
+                Icon(Icons.Default.Close, contentDescription = "إزالة شعار المتجر", tint = colors.error)
+              }
             }
           }
         }
