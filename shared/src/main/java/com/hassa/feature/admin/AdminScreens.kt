@@ -116,7 +116,13 @@ import com.hassa.shared.models.CustomRequest
 import com.hassa.shared.models.HassaOrder
 import com.hassa.shared.models.SupportTicket
 import com.hassa.shared.models.ZoneConfig
+import androidx.compose.ui.platform.LocalContext
+import com.hassa.shared.core.HassaAppTarget
 import com.hassa.shared.network.HassaRepository
+import com.hassa.shared.notifications.HassaNotificationBellButton
+import com.hassa.shared.notifications.HassaNotificationCenterSheet
+import com.hassa.shared.notifications.HassaNotificationFeedTracker
+import com.hassa.shared.notifications.HassaNotificationPermissionEffect
 import com.hassa.shared.utilities.HassaAsyncOrDataImage
 
 @Composable
@@ -158,6 +164,14 @@ fun AdminAppRoot(
   val actionMessage by vm.actionMessage.collectAsStateWithLifecycle()
   val isBusy by vm.isBusy.collectAsStateWithLifecycle()
 
+  val context = LocalContext.current
+  val notifTracker = remember(currentUserId, isAr) { HassaNotificationFeedTracker(HassaAppTarget.ADMIN, isAr) }
+  val notifications by notifTracker.notifications.collectAsStateWithLifecycle()
+  val unreadNotifCount = remember(notifications) { notifications.count { !it.read } }
+  var showNotificationsSheet by remember { mutableStateOf(false) }
+
+  HassaNotificationPermissionEffect()
+
   var selectedTab by rememberSaveable { mutableStateOf("dashboard") }
   val navigateToTab: (String) -> Unit = { selectedTab = it }
   var opsSection by rememberSaveable { mutableStateOf("orders") }
@@ -195,6 +209,19 @@ fun AdminAppRoot(
   val isSuperAdmin = HassaRbacEngine.isSuperAdmin(adminMember, currentUserEmail)
   val hasStaffAccess = isSuperAdmin || (adminMember != null && adminMember.active)
 
+  LaunchedEffect(hasStaffAccess, ordersState, merchantsState, captainsState, customRequestsState, ticketsState) {
+    if (hasStaffAccess) {
+      notifTracker.onAdminStateUpdated(
+        context = context,
+        orders = (ordersState as? UiState.Success)?.data.orEmpty(),
+        merchants = (merchantsState as? UiState.Success)?.data.orEmpty(),
+        captains = (captainsState as? UiState.Success)?.data.orEmpty(),
+        customRequests = (customRequestsState as? UiState.Success)?.data.orEmpty(),
+        tickets = (ticketsState as? UiState.Success)?.data.orEmpty(),
+      )
+    }
+  }
+
   HassaAdaptiveScaffold(
     title = if (isAr) "هسّه | الإدارة" else "HASSA Management",
     navItems = navItems,
@@ -204,6 +231,13 @@ fun AdminAppRoot(
     onBackClick = onSwitchPortal,
     snackbarHost = { SnackbarHost(snackbarHostState) },
     topBarActions = {
+      if (hasStaffAccess) {
+        HassaNotificationBellButton(
+          unreadCount = unreadNotifCount,
+          isAr = isAr,
+          onClick = { showNotificationsSheet = true },
+        )
+      }
       IconButton(onClick = vm::retry) {
         Icon(Icons.Default.Refresh, contentDescription = if (isAr) "تحديث" else "Refresh")
       }
@@ -1142,6 +1176,16 @@ fun AdminAppRoot(
       dismissButton = {
         TextButton(onClick = { resolvingTicket = null }) { Text("إلغاء") }
       },
+    )
+  }
+
+  if (showNotificationsSheet) {
+    HassaNotificationCenterSheet(
+      notifications = notifications,
+      isAr = isAr,
+      onMarkAllRead = notifTracker::markAllRead,
+      onClearAll = notifTracker::clearAll,
+      onDismiss = { showNotificationsSheet = false },
     )
   }
 }

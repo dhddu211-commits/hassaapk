@@ -71,6 +71,12 @@ service cloud.firestore {
     function isValidTimestamp(ts) {
       return ts is timestamp && ts <= request.time;
     }
+    function isValidLat(v) {
+      return v is number && v >= -90 && v <= 90;
+    }
+    function isValidLng(v) {
+      return v is number && v >= -180 && v <= 180;
+    }
 
     // --- 1. Users & Addresses ---
     function isValidUserAccount(data) {
@@ -113,6 +119,8 @@ service cloud.firestore {
           && incoming().areaName is string && incoming().areaName.size() >= 1 && incoming().areaName.size() <= 120
           && (!('streetDetails' in incoming()) || (incoming().streetDetails is string && incoming().streetDetails.size() <= 200))
           && (!('landmark' in incoming()) || (incoming().landmark is string && incoming().landmark.size() <= 200))
+          && (!('lat' in incoming()) || isValidLat(incoming().lat))
+          && (!('lng' in incoming()) || isValidLng(incoming().lng))
           && (!('defaultAddress' in incoming()) || incoming().defaultAddress is bool)
           && isValidTimestamp(incoming().createdAt)
           && isValidTimestamp(incoming().updatedAt);
@@ -122,6 +130,8 @@ service cloud.firestore {
           && incoming().label is string && incoming().label.size() >= 1 && incoming().label.size() <= 60
           && incoming().zoneId is string && incoming().zoneId.size() <= 64
           && incoming().areaName is string && incoming().areaName.size() >= 1 && incoming().areaName.size() <= 120
+          && (!('lat' in incoming()) || isValidLat(incoming().lat))
+          && (!('lng' in incoming()) || isValidLng(incoming().lng))
           && isValidTimestamp(incoming().updatedAt)
           && incoming().diff(existing()).affectedKeys().hasOnly(['label', 'zoneId', 'areaName', 'streetDetails', 'landmark', 'lat', 'lng', 'defaultAddress', 'updatedAt']);
         allow delete: if isValidId(userId) && isValidId(addressId) && isOwner(userId);
@@ -372,6 +382,11 @@ service cloud.firestore {
           'CAPTAIN_TO_PICKUP', 'CAPTAIN_PICKED_UP', 'CAPTAIN_ON_THE_WAY',
           'DELIVERED', 'CANCELLED', 'REJECTED'
         ]
+        && (!('customerLat' in data) || isValidLat(data.customerLat))
+        && (!('customerLng' in data) || isValidLng(data.customerLng))
+        && (!('captainLat' in data) || isValidLat(data.captainLat))
+        && (!('captainLng' in data) || isValidLng(data.captainLng))
+        && (!('captainLocationUpdatedAt' in data) || isValidTimestamp(data.captainLocationUpdatedAt))
         && (!('rating' in data) || (data.rating is int && data.rating >= 1 && data.rating <= 5))
         && isValidTimestamp(data.createdAt)
         && isValidTimestamp(data.updatedAt);
@@ -399,7 +414,7 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/merchants/$(incoming().merchantId)).data.ownerUid == incoming().merchantOwnerUid
         && get(/databases/$(database)/documents/merchants/$(incoming().merchantId)).data.approvalStatus == 'APPROVED'
         && incoming().keys().hasAll(['customerUid', 'customerName', 'merchantId', 'merchantName', 'merchantOwnerUid', 'zoneId', 'deliveryAddress', 'paymentMethod', 'itemsSummary', 'itemCount', 'subtotalIqd', 'deliveryFeeIqd', 'totalIqd', 'status', 'createdAt', 'updatedAt'])
-        && incoming().keys().hasOnly(['customerUid', 'customerName', 'merchantId', 'merchantName', 'merchantOwnerUid', 'captainUid', 'zoneId', 'categoryId', 'deliveryAddress', 'notes', 'paymentMethod', 'couponCode', 'itemsSummary', 'itemCount', 'subtotalIqd', 'discountIqd', 'deliveryFeeIqd', 'commissionIqd', 'captainEarningIqd', 'totalIqd', 'dispatchOpen', 'status', 'rating', 'reviewText', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['customerUid', 'customerName', 'merchantId', 'merchantName', 'merchantOwnerUid', 'captainUid', 'zoneId', 'categoryId', 'deliveryAddress', 'customerLat', 'customerLng', 'notes', 'paymentMethod', 'couponCode', 'itemsSummary', 'itemCount', 'subtotalIqd', 'discountIqd', 'deliveryFeeIqd', 'commissionIqd', 'captainEarningIqd', 'totalIqd', 'dispatchOpen', 'status', 'rating', 'reviewText', 'createdAt', 'updatedAt'])
         && isValidHassaOrder(incoming());
       allow update: if isValidId(orderId) && isSignedIn()
         && incoming().customerUid == existing().customerUid
@@ -420,10 +435,13 @@ service cloud.firestore {
                 && incoming().status in ['MERCHANT_ACCEPTED', 'MERCHANT_PREPARING', 'CAPTAIN_ASSIGNED', 'REJECTED']
                 && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'dispatchOpen', 'updatedAt']))
               || (existing().dispatchOpen == true && incoming().captainUid == request.auth.uid && incoming().status == 'CAPTAIN_ASSIGNED' && incoming().dispatchOpen == false
-                   && incoming().diff(existing()).affectedKeys().hasOnly(['captainUid', 'status', 'dispatchOpen', 'updatedAt']))
+                   && incoming().diff(existing()).affectedKeys().hasOnly(['captainUid', 'status', 'dispatchOpen', 'captainLat', 'captainLng', 'captainLocationUpdatedAt', 'updatedAt']))
               || (existing().captainUid == request.auth.uid
-                   && incoming().status in ['CAPTAIN_TO_PICKUP', 'CAPTAIN_PICKED_UP', 'CAPTAIN_ON_THE_WAY', 'DELIVERED']
-                   && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+                   && incoming().status in ['CAPTAIN_ASSIGNED', 'CAPTAIN_TO_PICKUP', 'CAPTAIN_PICKED_UP', 'CAPTAIN_ON_THE_WAY', 'DELIVERED']
+                   && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'captainLat', 'captainLng', 'captainLocationUpdatedAt', 'updatedAt']))
+              || (existing().customerUid == request.auth.uid
+                && incoming().status == existing().status
+                && incoming().diff(existing()).affectedKeys().hasOnly(['customerLat', 'customerLng', 'updatedAt']))
               || (existing().customerUid == request.auth.uid
                 && existing().status in ['CREATED', 'MERCHANT_ACCEPTED']
                 && incoming().status == 'CANCELLED'

@@ -196,4 +196,121 @@ class HassaNavigationVerificationTest {
     val adminText = readFeatureFile("shared/src/main/java/com/hassa/feature/admin/AdminScreens.kt")
     assertTrue(adminText.contains("store.logoUrl"))
   }
+
+  @Test
+  fun unifiedAdaptiveIconsConfiguredAcrossAllFiveModules() {
+    val modules = listOf("app", "customer", "captain", "merchant", "admin")
+    val densities = listOf("mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi")
+    val root = projectRoot()
+    modules.forEach { mod ->
+      val bgXml = File(root, "$mod/src/main/res/drawable/ic_launcher_background.xml")
+      assertTrue("$mod missing ic_launcher_background.xml", bgXml.exists())
+      assertTrue("$mod background must use #FCB106", bgXml.readText().contains("#FCB106"))
+
+      val fgImg = File(root, "$mod/src/main/res/drawable/img_hassa_icon_fg.png")
+      assertTrue("$mod missing img_hassa_icon_fg.png", fgImg.exists())
+
+      densities.forEach { density ->
+        assertTrue(
+          "$mod missing mipmap-$density/ic_launcher.png",
+          File(root, "$mod/src/main/res/mipmap-$density/ic_launcher.png").exists(),
+        )
+        assertTrue(
+          "$mod missing mipmap-$density/ic_launcher_round.png",
+          File(root, "$mod/src/main/res/mipmap-$density/ic_launcher_round.png").exists(),
+        )
+        assertFalse(
+          "$mod should not keep conflicting mipmap-$density/ic_launcher.webp",
+          File(root, "$mod/src/main/res/mipmap-$density/ic_launcher.webp").exists(),
+        )
+      }
+    }
+  }
+
+  @Test
+  fun notificationTrackerTriggersAndDeduplicatesAcrossApps() {
+    val customerTracker = com.hassa.shared.notifications.HassaNotificationFeedTracker(
+      com.hassa.shared.core.HassaAppTarget.CUSTOMER,
+      isAr = true,
+    )
+    val initialOrder = com.hassa.shared.models.HassaOrder(
+      id = "ord_101",
+      merchantName = "مطعم دجلة",
+      status = "CREATED",
+    )
+    customerTracker.onCustomerStateUpdated(null, listOf(initialOrder), emptyList(), emptyList())
+    val afterSeed = customerTracker.notifications.value.size
+    assertTrue(afterSeed >= 1)
+
+    val updatedOrder = initialOrder.copy(status = "CAPTAIN_ON_THE_WAY")
+    customerTracker.onCustomerStateUpdated(null, listOf(updatedOrder), emptyList(), emptyList())
+    assertTrue(
+      customerTracker.notifications.value.any { it.id == "cust_order_ord_101_CAPTAIN_ON_THE_WAY" },
+    )
+    val countAfterUpdate = customerTracker.notifications.value.size
+    customerTracker.onCustomerStateUpdated(null, listOf(updatedOrder), emptyList(), emptyList())
+    assertEquals(countAfterUpdate, customerTracker.notifications.value.size)
+
+    val captainTracker = com.hassa.shared.notifications.HassaNotificationFeedTracker(
+      com.hassa.shared.core.HassaAppTarget.CAPTAIN,
+      isAr = true,
+    )
+    captainTracker.onCaptainStateUpdated(null, null, emptyList(), emptyList(), emptyList())
+    val dispatchOrder = com.hassa.shared.models.HassaOrder(
+      id = "ord_dispatch_1",
+      merchantName = "أسواق نينوى",
+      zoneId = "qayyarah",
+      captainEarningIqd = 3000L,
+      dispatchOpen = true,
+    )
+    captainTracker.onCaptainStateUpdated(null, null, listOf(dispatchOrder), emptyList(), emptyList())
+    assertTrue(captainTracker.notifications.value.any { it.id == "cap_dispatch_ord_dispatch_1" })
+
+    listOf(
+      "shared/src/main/java/com/hassa/feature/customer/CustomerScreens.kt",
+      "shared/src/main/java/com/hassa/feature/captain/CaptainScreens.kt",
+      "shared/src/main/java/com/hassa/feature/merchant/MerchantScreens.kt",
+      "shared/src/main/java/com/hassa/feature/admin/AdminScreens.kt",
+    ).forEach { path ->
+      val txt = readFeatureFile(path)
+      assertTrue("$path missing HassaNotificationBellButton", txt.contains("HassaNotificationBellButton"))
+      assertTrue("$path missing HassaNotificationCenterSheet", txt.contains("HassaNotificationCenterSheet"))
+    }
+  }
+
+  @Test
+  fun liveGoogleMapsAndCustomerAutoLocationAreWiredEndToEnd() {
+    val order = com.hassa.shared.models.HassaOrder(
+      customerUid = "cust_1",
+      customerName = "أحمد",
+      merchantId = "mer_1",
+      merchantName = "مطعم القيارة",
+      merchantOwnerUid = "own_1",
+      deliveryAddress = "القيارة",
+      customerLat = 35.8012,
+      customerLng = 43.2945,
+      itemsSummary = "كباب × 2",
+      subtotalIqd = 16000L,
+      totalIqd = 18500L,
+    )
+    val createMap = order.toCreateMap()
+    assertEquals(35.8012, createMap["customerLat"])
+    assertEquals(43.2945, createMap["customerLng"])
+
+    val qCoords = com.hassa.shared.utilities.HassaLocationHelper.zoneCenterCoordinates("qayyarah")
+    assertEquals(
+      com.hassa.shared.core.NinevehZone.QAYYARAH,
+      com.hassa.shared.utilities.HassaLocationHelper.nearestNinevehZone(qCoords.first, qCoords.second),
+    )
+    val dist = com.hassa.shared.utilities.HassaLocationHelper.distanceKm(35.8005, 43.2930, 35.8105, 43.3030)
+    assertTrue("Expected distance ~1.4 km, got $dist", dist in 0.8..2.2)
+
+    val customerText = readFeatureFile("shared/src/main/java/com/hassa/feature/customer/CustomerScreens.kt")
+    assertTrue(customerText.contains("HassaLiveDeliveryMapCard"))
+    assertTrue(customerText.contains("detectCustomerLocation"))
+
+    val captainText = readFeatureFile("shared/src/main/java/com/hassa/feature/captain/CaptainScreens.kt")
+    assertTrue(captainText.contains("HassaLiveDeliveryMapCard"))
+    assertTrue(captainText.contains("observeLocationUpdates"))
+  }
 }

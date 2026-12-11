@@ -306,7 +306,7 @@ test("Merchant Parent Gate, Product creation, Order lifecycle & Terminal State L
     })
   );
 
-  // Customer creates order
+  // Customer creates order with automatic GPS coordinates
   await assertSucceeds(
     aliceDb.collection("orders").doc("ord_1").set({
       customerUid: ALICE_UID,
@@ -316,6 +316,8 @@ test("Merchant Parent Gate, Product creation, Order lifecycle & Terminal State L
       merchantOwnerUid: MERCHANT_UID,
       zoneId: "qayyarah",
       deliveryAddress: "القيارة - الحي العصري",
+      customerLat: 35.8012,
+      customerLng: 43.2914,
       paymentMethod: "CASH_ON_DELIVERY",
       itemsSummary: "كباب عراقي × 2",
       itemCount: 2,
@@ -342,13 +344,34 @@ test("Merchant Parent Gate, Product creation, Order lifecycle & Terminal State L
     })
   );
 
-  // Captain claims open dispatch order, then marks DELIVERED
+  // Customer cannot spoof captain coordinates
+  await assertFails(
+    aliceDb.collection("orders").doc("ord_1").update({
+      captainLat: 35.805,
+      captainLng: 43.295,
+      updatedAt: pastTs(950),
+    })
+  );
+
+  // Captain claims open dispatch order, publishes live tracking coordinates, then marks DELIVERED
   await assertSucceeds(
     captainDb.collection("orders").doc("ord_1").update({
       captainUid: CAPTAIN_UID,
       status: "CAPTAIN_ASSIGNED",
       dispatchOpen: false,
+      captainLat: 35.798,
+      captainLng: 43.289,
+      captainLocationUpdatedAt: pastTs(850),
       updatedAt: pastTs(800),
+    })
+  );
+  await assertSucceeds(
+    captainDb.collection("orders").doc("ord_1").update({
+      status: "CAPTAIN_ON_THE_WAY",
+      captainLat: 35.7995,
+      captainLng: 43.2902,
+      captainLocationUpdatedAt: pastTs(650),
+      updatedAt: pastTs(600),
     })
   );
   await assertSucceeds(
@@ -358,7 +381,14 @@ test("Merchant Parent Gate, Product creation, Order lifecycle & Terminal State L
     })
   );
 
-  // Terminal state lock: neither captain nor customer can revert status from DELIVERED
+  // Terminal state lock: neither captain nor customer can revert status or continue location tracking after DELIVERED
+  await assertFails(
+    captainDb.collection("orders").doc("ord_1").update({
+      captainLat: 35.801,
+      captainLng: 43.291,
+      updatedAt: pastTs(300),
+    })
+  );
   await assertFails(
     captainDb.collection("orders").doc("ord_1").update({
       status: "CANCELLED",

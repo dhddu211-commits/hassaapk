@@ -144,7 +144,13 @@ import com.hassa.shared.models.ProductItem
 import com.hassa.shared.models.SupportTicket
 import com.hassa.shared.models.UserAddress
 import com.hassa.shared.models.ZoneConfig
+import com.hassa.shared.core.HassaAppTarget
+import com.hassa.shared.designsystem.HassaLiveDeliveryMapCard
 import com.hassa.shared.network.HassaRepository
+import com.hassa.shared.notifications.HassaNotificationBellButton
+import com.hassa.shared.notifications.HassaNotificationCenterSheet
+import com.hassa.shared.notifications.HassaNotificationFeedTracker
+import com.hassa.shared.notifications.HassaNotificationPermissionEffect
 import com.hassa.shared.utilities.HassaAsyncOrDataImage
 import com.hassa.shared.utilities.HassaImageEncoder
 import com.hassa.shared.utilities.HassaLocationHelper
@@ -194,12 +200,35 @@ fun CustomerAppRoot(
   val actionMessage by vm.actionMessage.collectAsStateWithLifecycle()
   val isSubmitting by vm.isSubmitting.collectAsStateWithLifecycle()
   val profile by vm.userProfile.collectAsStateWithLifecycle()
+  val detectedLocation by vm.detectedLocation.collectAsStateWithLifecycle()
+  val isDetectingLocation by vm.isDetectingLocation.collectAsStateWithLifecycle()
+
+  val context = LocalContext.current
+  val notifTracker = remember(currentUserId, isAr) { HassaNotificationFeedTracker(HassaAppTarget.CUSTOMER, isAr) }
+  val notifications by notifTracker.notifications.collectAsStateWithLifecycle()
+  val unreadNotifCount = remember(notifications) { notifications.count { !it.read } }
+  var showNotificationsSheet by remember { mutableStateOf(false) }
+
+  HassaNotificationPermissionEffect()
 
   var selectedTab by rememberSaveable { mutableStateOf("home") }
   val navigateToTab: (String) -> Unit = { selectedTab = it }
   var showCartSheet by remember { mutableStateOf(false) }
   var trackedOrder by remember { mutableStateOf<HassaOrder?>(null) }
   var inspectedProduct by remember { mutableStateOf<ProductItem?>(null) }
+
+  LaunchedEffect(Unit) {
+    vm.detectCustomerLocation(context, applyToCart = true, silentIfDenied = true)
+  }
+
+  LaunchedEffect(ordersState, customRequestsState, ticketsState) {
+    notifTracker.onCustomerStateUpdated(
+      context = context,
+      orders = (ordersState as? UiState.Success)?.data.orEmpty(),
+      customRequests = (customRequestsState as? UiState.Success)?.data.orEmpty(),
+      tickets = (ticketsState as? UiState.Success)?.data.orEmpty(),
+    )
+  }
 
   val snackbarHostState = remember { SnackbarHostState() }
   LaunchedEffect(actionMessage) {
@@ -260,6 +289,11 @@ fun CustomerAppRoot(
           Text(if (isAr) "البوابة" else "Portal", style = MaterialTheme.typography.labelLarge)
         }
       }
+      HassaNotificationBellButton(
+        unreadCount = unreadNotifCount,
+        isAr = isAr,
+        onClick = { showNotificationsSheet = true },
+      )
       IconButton(onClick = vm::retry) {
         Icon(Icons.Default.Refresh, contentDescription = if (isAr) "تحديث" else "Refresh")
       }
@@ -349,9 +383,12 @@ fun CustomerAppRoot(
               favoritesOnlyFilter = favoritesOnlyFilter,
               merchantsState = merchantsState,
               favorites = favorites,
+              detectedLocation = detectedLocation,
+              isDetectingLocation = isDetectingLocation,
               isAr = isAr,
               liveFeeForZone = vm::liveFeeForZone,
               onSelectZone = vm::selectZone,
+              onDetectLocation = { vm.detectCustomerLocation(context, applyToCart = true) },
               onSelectCategory = vm::selectCategory,
               onSearchChange = vm::setSearchQuery,
               onToggleOpenOnly = vm::toggleOpenOnlyFilter,
@@ -437,11 +474,14 @@ fun CustomerAppRoot(
         liveDeliveryFeeIqd = vm.liveFeeForZone(selectedZone),
         offers = offers,
         savedAddresses = savedAddresses,
+        detectedLocation = detectedLocation,
+        isDetectingLocation = isDetectingLocation,
         isSubmitting = isSubmitting,
         isAr = isAr,
         onUpdateQty = vm::updateCartQty,
         onUpdateFields = vm::updateCartCheckoutFields,
         onApplySavedAddress = vm::applySavedAddress,
+        onDetectLocation = { vm.detectCustomerLocation(context, applyToCart = true) },
         onApplyCoupon = { code -> vm.applyCoupon(code, offers) },
         onPlaceOrder = {
           vm.placeOrder {
@@ -451,6 +491,16 @@ fun CustomerAppRoot(
         },
       )
     }
+  }
+
+  if (showNotificationsSheet) {
+    HassaNotificationCenterSheet(
+      notifications = notifications,
+      isAr = isAr,
+      onMarkAllRead = notifTracker::markAllRead,
+      onClearAll = notifTracker::clearAll,
+      onDismiss = { showNotificationsSheet = false },
+    )
   }
 }
 
@@ -464,9 +514,12 @@ private fun CustomerHomeTab(
   favoritesOnlyFilter: Boolean,
   merchantsState: UiState<List<MerchantStore>>,
   favorites: Set<String>,
+  detectedLocation: DetectedCustomerLocation?,
+  isDetectingLocation: Boolean,
   isAr: Boolean,
   liveFeeForZone: (NinevehZone) -> Long,
   onSelectZone: (NinevehZone) -> Unit,
+  onDetectLocation: () -> Unit,
   onSelectCategory: (HassaCategory?) -> Unit,
   onSearchChange: (String) -> Unit,
   onToggleOpenOnly: () -> Unit,
@@ -476,7 +529,15 @@ private fun CustomerHomeTab(
   onOpenCustomRequest: () -> Unit,
   onRetry: () -> Unit,
 ) {
+  val context = LocalContext.current
   val colors = LocalHassaColors.current
+  val homeLocationLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.RequestMultiplePermissions(),
+  ) { perms ->
+    val granted = perms[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+      perms[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+    if (granted) onDetectLocation()
+  }
   val availableZones = remember(activeZones) {
     if (activeZones.isEmpty()) {
       NinevehZone.entries
@@ -549,6 +610,67 @@ private fun CustomerHomeTab(
               selectedContainerColor = HassaPalette.PrimaryYellow,
               selectedLabelColor = HassaPalette.Navy,
             ),
+          )
+        }
+      }
+      Spacer(Modifier.height(HassaSpacing.sm))
+      HassaCard(containerColor = colors.surfaceVariant) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.weight(1f),
+          ) {
+            Icon(
+              Icons.Default.MyLocation,
+              contentDescription = null,
+              tint = if (detectedLocation != null) colors.success else colors.secondaryTextAccessible,
+              modifier = Modifier.size(20.dp),
+            )
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = if (detectedLocation != null) {
+                  if (isAr) "موقعك الحالي التلقائي" else "Auto-Detected Location"
+                } else {
+                  if (isAr) "تحديد موقعك تلقائياً للتوصيل الدقيق" else "Auto-Detect Delivery Location"
+                },
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+              )
+              Text(
+                text = detectedLocation?.areaLabel ?: if (isAr) {
+                  "اضغط لتحديد موقعك على خرائط جوجل وإظهاره للكابتن"
+                } else {
+                  "Tap to detect your GPS pin for the Captain"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+          }
+          Spacer(Modifier.width(8.dp))
+          HassaSecondaryButton(
+            text = when {
+              isDetectingLocation -> if (isAr) "جارٍ..." else "..."
+              detectedLocation != null -> if (isAr) "تحديث" else "Refresh"
+              else -> if (isAr) "تحديد" else "Locate"
+            },
+            enabled = !isDetectingLocation,
+            testTag = "home_auto_locate_button",
+            onClick = {
+              if (HassaLocationHelper.hasLocationPermission(context)) {
+                onDetectLocation()
+              } else {
+                homeLocationLauncher.launch(
+                  arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
+                )
+              }
+            },
           )
         }
       }
@@ -1446,6 +1568,26 @@ private fun OrderTrackingDetailView(
     }
 
     item {
+      val context = LocalContext.current
+      val isCancelledOrRejected = currentStatus == OrderStatus.CANCELLED || currentStatus == OrderStatus.REJECTED
+      if (!isCancelledOrRejected) {
+        HassaLiveDeliveryMapCard(
+          captainLat = order.captainLat,
+          captainLng = order.captainLng,
+          customerLat = order.customerLat,
+          customerLng = order.customerLng,
+          zone = NinevehZone.fromId(order.zoneId),
+          orderStatus = currentStatus,
+          customerLabel = order.deliveryAddress.ifBlank { order.customerName },
+          captainLabel = if (isAr) "الكابتن في الطريق إليك" else "Captain",
+          isCaptainMode = false,
+          isAr = isAr,
+          hasLocationPermission = HassaLocationHelper.hasLocationPermission(context),
+        )
+      }
+    }
+
+    item {
       HassaCard {
         Text("مراحل التوصيل المباشر", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
         Spacer(Modifier.height(HassaSpacing.md))
@@ -1552,16 +1694,33 @@ private fun CustomerCartCheckoutSheet(
   liveDeliveryFeeIqd: Long,
   offers: List<MerchantOffer>,
   savedAddresses: List<UserAddress>,
+  detectedLocation: DetectedCustomerLocation?,
+  isDetectingLocation: Boolean,
   isSubmitting: Boolean,
   isAr: Boolean,
   onUpdateQty: (String, Int) -> Unit,
   onUpdateFields: (String?, String?, PaymentMethod?) -> Unit,
   onApplySavedAddress: (UserAddress) -> Unit,
+  onDetectLocation: () -> Unit,
   onApplyCoupon: (String) -> Unit,
   onPlaceOrder: () -> Unit,
 ) {
+  val context = LocalContext.current
   val colors = LocalHassaColors.current
   var couponInput by remember(cart.couponCode) { mutableStateOf(cart.couponCode) }
+  val checkoutLocationLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.RequestMultiplePermissions(),
+  ) { perms ->
+    val granted = perms[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+      perms[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+    if (granted) onDetectLocation()
+  }
+
+  LaunchedEffect(Unit) {
+    if (cart.deliveryLat == null && HassaLocationHelper.hasLocationPermission(context)) {
+      onDetectLocation()
+    }
+  }
 
   Column(
     modifier = Modifier
@@ -1632,6 +1791,59 @@ private fun CustomerCartCheckoutSheet(
               label = { Text("${addr.label.ifBlank { addr.areaName }} (${NinevehZone.fromId(addr.zoneId).nameAr})") },
             )
           }
+        }
+      }
+
+      Surface(
+        color = if (cart.deliveryLat != null) colors.success.copy(alpha = 0.10f) else colors.surfaceVariant,
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth().padding(10.dp),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = if (cart.deliveryLat != null) {
+                if (isAr) "تم ربط إحداثيات GPS للكابتن ✓" else "Customer GPS Pinned ✓"
+              } else {
+                if (isAr) "تحديد موقعي التلقائي على الخريطة" else "Pin Auto GPS Location"
+              },
+              style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+              color = if (cart.deliveryLat != null) colors.success else colors.textPrimary,
+            )
+            if (detectedLocation != null) {
+              Text(
+                text = detectedLocation.areaLabel,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+          }
+          Spacer(Modifier.width(8.dp))
+          HassaSecondaryButton(
+            text = when {
+              isDetectingLocation -> if (isAr) "جارٍ..." else "..."
+              cart.deliveryLat != null -> if (isAr) "تحديث GPS" else "Refresh"
+              else -> if (isAr) "تحديد تلقائي" else "Auto GPS"
+            },
+            icon = Icons.Default.MyLocation,
+            enabled = !isDetectingLocation,
+            testTag = "checkout_auto_locate_button",
+            onClick = {
+              if (HassaLocationHelper.hasLocationPermission(context)) {
+                onDetectLocation()
+              } else {
+                checkoutLocationLauncher.launch(
+                  arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
+                )
+              }
+            },
+          )
         }
       }
 

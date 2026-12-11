@@ -104,7 +104,13 @@ import com.hassa.shared.models.CaptainProfile
 import com.hassa.shared.models.HassaOrder
 import com.hassa.shared.models.SettlementRecord
 import com.hassa.shared.models.SupportTicket
+import com.hassa.shared.core.HassaAppTarget
+import com.hassa.shared.designsystem.HassaLiveDeliveryMapCard
 import com.hassa.shared.network.HassaRepository
+import com.hassa.shared.notifications.HassaNotificationBellButton
+import com.hassa.shared.notifications.HassaNotificationCenterSheet
+import com.hassa.shared.notifications.HassaNotificationFeedTracker
+import com.hassa.shared.notifications.HassaNotificationPermissionEffect
 import com.hassa.shared.utilities.HassaLocationHelper
 import kotlinx.coroutines.launch
 
@@ -139,10 +145,29 @@ fun CaptainAppRoot(
   val platformConfig by vm.platformConfigState.collectAsStateWithLifecycle()
   val actionMessage by vm.actionMessage.collectAsStateWithLifecycle()
   val isBusy by vm.isBusy.collectAsStateWithLifecycle()
+  val liveCoords by vm.liveCoords.collectAsStateWithLifecycle()
+
+  val context = LocalContext.current
+  val notifTracker = remember(currentUserId, isAr) { HassaNotificationFeedTracker(HassaAppTarget.CAPTAIN, isAr) }
+  val notifications by notifTracker.notifications.collectAsStateWithLifecycle()
+  val unreadNotifCount = remember(notifications) { notifications.count { !it.read } }
+  var showNotificationsSheet by remember { mutableStateOf(false) }
+
+  HassaNotificationPermissionEffect()
 
   var selectedTab by rememberSaveable { mutableStateOf("dispatch") }
   val navigateToTab: (String) -> Unit = { selectedTab = it }
   val snackbarHostState = remember { SnackbarHostState() }
+
+  LaunchedEffect(profileState, openOrdersState, myOrdersState, settlementsState) {
+    notifTracker.onCaptainStateUpdated(
+      context = context,
+      profile = (profileState as? UiState.Success)?.data,
+      openOrders = (openOrdersState as? UiState.Success)?.data.orEmpty(),
+      myOrders = (myOrdersState as? UiState.Success)?.data.orEmpty(),
+      settlements = (settlementsState as? UiState.Success)?.data.orEmpty(),
+    )
+  }
 
   LaunchedEffect(actionMessage) {
     actionMessage?.let {
@@ -176,6 +201,11 @@ fun CaptainAppRoot(
           Text(if (isAr) "البوابة" else "Portal")
         }
       }
+      HassaNotificationBellButton(
+        unreadCount = unreadNotifCount,
+        isAr = isAr,
+        onClick = { showNotificationsSheet = true },
+      )
       IconButton(onClick = vm::retry) {
         Icon(Icons.Default.Refresh, contentDescription = if (isAr) "تحديث" else "Refresh")
       }
@@ -219,11 +249,13 @@ fun CaptainAppRoot(
                 profile = profile,
                 openOrdersState = openOrdersState,
                 myOrdersState = myOrdersState,
+                liveCoords = liveCoords,
                 isBusy = isBusy,
                 isAr = isAr,
                 onToggleAvailable = vm::setAvailability,
-                onClaimOrder = vm::claimOrder,
-                onAdvanceOrder = vm::advanceDelivery,
+                onPublishLiveLocation = vm::publishLiveCaptainLocation,
+                onClaimOrder = { orderId -> vm.claimOrder(orderId) },
+                onAdvanceOrder = { orderId, st -> vm.advanceDelivery(orderId, st) },
                 onRetry = vm::retry,
               )
             }
@@ -285,6 +317,16 @@ fun CaptainAppRoot(
         }
       }
     }
+  }
+
+  if (showNotificationsSheet) {
+    HassaNotificationCenterSheet(
+      notifications = notifications,
+      isAr = isAr,
+      onMarkAllRead = notifTracker::markAllRead,
+      onClearAll = notifTracker::clearAll,
+      onDismiss = { showNotificationsSheet = false },
+    )
   }
 }
 
@@ -377,9 +419,11 @@ private fun CaptainDispatchTab(
   profile: CaptainProfile,
   openOrdersState: UiState<List<HassaOrder>>,
   myOrdersState: UiState<List<HassaOrder>>,
+  liveCoords: Pair<Double, Double>?,
   isBusy: Boolean,
   isAr: Boolean,
   onToggleAvailable: (Boolean, Double?, Double?) -> Unit,
+  onPublishLiveLocation: (List<String>, Double, Double, Boolean) -> Unit,
   onClaimOrder: (String) -> Unit,
   onAdvanceOrder: (String, OrderStatus) -> Unit,
   onRetry: () -> Unit,
@@ -388,15 +432,39 @@ private fun CaptainDispatchTab(
   val scope = rememberCoroutineScope()
   val colors = LocalHassaColors.current
   val approval = ApprovalStatus.fromRaw(profile.approvalStatus)
+  var hasLocationPermission by remember { mutableStateOf(HassaLocationHelper.hasLocationPermission(context)) }
+
+  val activeOrders = remember(myOrdersState) {
+    (myOrdersState as? UiState.Success)?.data.orEmpty().filter {
+      OrderStatus.fromRaw(it.status) !in listOf(OrderStatus.DELIVERED, OrderStatus.CANCELLED, OrderStatus.REJECTED)
+    }
+  }
+  val activeOrderIds = remember(activeOrders) { activeOrders.mapNotNull { it.id.takeIf { id -> id.isNotBlank() } } }
 
   val locationLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.RequestMultiplePermissions(),
   ) { perms ->
     val granted = perms[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
       perms[Manifest.permission.ACCESS_COARSE_LOCATION] == true
-    scope.launch {
-      val coords = if (granted) HassaLocationHelper.fetchCurrentCoordinates(context) else null
-      onToggleAvailable(true, coords?.first, coords?.second)
+    hasLocationPermission = granted
+    if (granted) {
+      scope.launch {
+        val coords = HassaLocationHelper.fetchCurrentCoordinates(context)
+        if (coords != null) {
+          onPublishLiveLocation(activeOrderIds, coords.first, coords.second, true)
+        }
+        onToggleAvailable(true, coords?.first, coords?.second)
+      }
+    } else {
+      onToggleAvailable(true, null, null)
+    }
+  }
+
+  LaunchedEffect(profile.available, activeOrderIds, hasLocationPermission) {
+    if ((profile.available || activeOrderIds.isNotEmpty()) && hasLocationPermission) {
+      HassaLocationHelper.observeLocationUpdates(context, intervalMs = 5_000L).collect { (lat, lng) ->
+        onPublishLiveLocation(activeOrderIds, lat, lng, false)
+      }
     }
   }
 
@@ -480,61 +548,100 @@ private fun CaptainDispatchTab(
       }
     }
 
-    if (myOrdersState is UiState.Success) {
-      val activeOrders = myOrdersState.data.filter {
-        OrderStatus.fromRaw(it.status) !in listOf(OrderStatus.DELIVERED, OrderStatus.CANCELLED, OrderStatus.REJECTED)
+    if (activeOrders.isNotEmpty()) {
+      item {
+        Text("مهمتك الحالية النشطة", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
       }
-      if (activeOrders.isNotEmpty()) {
+      if (!hasLocationPermission) {
         item {
-          Text("مهمتك الحالية النشطة", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
-        }
-        itemsIndexed(activeOrders, key = { idx, order -> order.id.ifBlank { "active_$idx" } }) { idx, order ->
-          val st = OrderStatus.fromRaw(order.status)
-          val payment = PaymentMethod.fromRaw(order.paymentMethod)
-          val nextStep = when (st) {
-            OrderStatus.CAPTAIN_ASSIGNED -> OrderStatus.CAPTAIN_TO_PICKUP
-            OrderStatus.CAPTAIN_TO_PICKUP -> OrderStatus.CAPTAIN_PICKED_UP
-            OrderStatus.CAPTAIN_PICKED_UP -> OrderStatus.CAPTAIN_ON_THE_WAY
-            OrderStatus.CAPTAIN_ON_THE_WAY -> OrderStatus.DELIVERED
-            else -> null
+          HassaCard(containerColor = colors.warning.copy(alpha = 0.14f)) {
+            Text(
+              text = if (isAr) "فعّل مشاركة GPS ليتمكن الزبون من متابعتك على خرائط جوجل" else "Enable GPS to share live route with the customer",
+              style = MaterialTheme.typography.bodySmall,
+            )
+            Spacer(Modifier.height(HassaSpacing.sm))
+            HassaPrimaryButton(
+              text = if (isAr) "تفعيل الموقع المباشر" else "Enable GPS",
+              modifier = Modifier.fillMaxWidth(),
+              onClick = {
+                locationLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+              },
+            )
           }
-          HassaAnimatedEntrance(index = idx) {
-            HassaCard {
-              Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(order.merchantName, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
-                HassaStatusBadge(text = st.labelAr, tone = BadgeTone.PRIMARY)
-              }
-              Spacer(Modifier.height(6.dp))
-              Text("الزبون: ${order.customerName}", style = MaterialTheme.typography.bodySmall)
-              Text("الطلبات: ${order.itemsSummary}", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
-              Text("عنوان التسليم: ${order.deliveryAddress} (${NinevehZone.fromId(order.zoneId).nameAr})", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
-              if (order.notes.isNotBlank()) {
-                Text("ملاحظات: ${order.notes}", style = MaterialTheme.typography.bodySmall, color = colors.warning)
-              }
-              Spacer(Modifier.height(6.dp))
-              Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                HassaStatusBadge(
-                  text = if (payment == PaymentMethod.CASH_ON_DELIVERY) {
-                    "تحصيل نقدي: ${HassaPricingEngine.formatIqd(order.totalIqd, isAr)}"
-                  } else {
-                    if (isAr) payment.labelAr else payment.labelEn
-                  },
-                  tone = if (payment == PaymentMethod.CASH_ON_DELIVERY) BadgeTone.WARNING else BadgeTone.INFO,
-                )
-                Text("أجرتك: ${HassaPricingEngine.formatIqd(order.captainEarningIqd, isAr)}", style = MaterialTheme.typography.labelLarge, color = colors.success)
-              }
+        }
+      }
+      itemsIndexed(activeOrders, key = { idx, order -> order.id.ifBlank { "active_$idx" } }) { idx, order ->
+        val st = OrderStatus.fromRaw(order.status)
+        val payment = PaymentMethod.fromRaw(order.paymentMethod)
+        val nextStep = when (st) {
+          OrderStatus.CAPTAIN_ASSIGNED -> OrderStatus.CAPTAIN_TO_PICKUP
+          OrderStatus.CAPTAIN_TO_PICKUP -> OrderStatus.CAPTAIN_PICKED_UP
+          OrderStatus.CAPTAIN_PICKED_UP -> OrderStatus.CAPTAIN_ON_THE_WAY
+          OrderStatus.CAPTAIN_ON_THE_WAY -> OrderStatus.DELIVERED
+          else -> null
+        }
+        HassaAnimatedEntrance(index = idx) {
+          HassaCard {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+              Text(order.merchantName, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+              HassaStatusBadge(text = st.labelAr, tone = BadgeTone.PRIMARY)
+            }
+            Spacer(Modifier.height(6.dp))
+            Text("الزبون: ${order.customerName}", style = MaterialTheme.typography.bodySmall)
+            Text("الطلبات: ${order.itemsSummary}", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+            Text("عنوان التسليم: ${order.deliveryAddress} (${NinevehZone.fromId(order.zoneId).nameAr})", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+            if (order.notes.isNotBlank()) {
+              Text("ملاحظات: ${order.notes}", style = MaterialTheme.typography.bodySmall, color = colors.warning)
+            }
+            Spacer(Modifier.height(6.dp))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+              HassaStatusBadge(
+                text = if (payment == PaymentMethod.CASH_ON_DELIVERY) {
+                  "تحصيل نقدي: ${HassaPricingEngine.formatIqd(order.totalIqd, isAr)}"
+                } else {
+                  if (isAr) payment.labelAr else payment.labelEn
+                },
+                tone = if (payment == PaymentMethod.CASH_ON_DELIVERY) BadgeTone.WARNING else BadgeTone.INFO,
+              )
+              Text("أجرتك: ${HassaPricingEngine.formatIqd(order.captainEarningIqd, isAr)}", style = MaterialTheme.typography.labelLarge, color = colors.success)
+            }
+            Spacer(Modifier.height(HassaSpacing.md))
+            HassaLiveDeliveryMapCard(
+              captainLat = liveCoords?.first ?: order.captainLat ?: profile.lat,
+              captainLng = liveCoords?.second ?: order.captainLng ?: profile.lng,
+              customerLat = order.customerLat,
+              customerLng = order.customerLng,
+              zone = NinevehZone.fromId(order.zoneId),
+              orderStatus = st,
+              customerLabel = "${order.customerName} — ${order.deliveryAddress}",
+              captainLabel = profile.fullName,
+              isCaptainMode = true,
+              isAr = isAr,
+              hasLocationPermission = hasLocationPermission,
+              onRefreshCaptainGps = {
+                if (hasLocationPermission) {
+                  scope.launch {
+                    val fresh = HassaLocationHelper.fetchCurrentCoordinates(context)
+                    if (fresh != null) {
+                      onPublishLiveLocation(activeOrderIds, fresh.first, fresh.second, true)
+                    }
+                  }
+                } else {
+                  locationLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+                }
+              },
+            )
+            Spacer(Modifier.height(HassaSpacing.md))
+            HassaOrderTimelineStepper(currentStatus = st, isAr = isAr)
+            if (nextStep != null) {
               Spacer(Modifier.height(HassaSpacing.md))
-              HassaOrderTimelineStepper(currentStatus = st, isAr = isAr)
-              if (nextStep != null) {
-                Spacer(Modifier.height(HassaSpacing.md))
-                HassaPrimaryButton(
-                  text = "تحديث إلى: ${nextStep.labelAr}",
-                  icon = Icons.Default.CheckCircle,
-                  loading = isBusy,
-                  modifier = Modifier.fillMaxWidth(),
-                  onClick = { onAdvanceOrder(order.id, nextStep) },
-                )
-              }
+              HassaPrimaryButton(
+                text = "تحديث إلى: ${nextStep.labelAr}",
+                icon = Icons.Default.CheckCircle,
+                loading = isBusy,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = { onAdvanceOrder(order.id, nextStep) },
+              )
             }
           }
         }
@@ -559,6 +666,8 @@ private fun CaptainDispatchTab(
         } else {
           itemsIndexed(openOrdersState.data, key = { idx, order -> order.id.ifBlank { "open_$idx" } }) { idx, order ->
             val payment = PaymentMethod.fromRaw(order.paymentMethod)
+            val zoneCenter = remember(order.zoneId) { HassaLocationHelper.zoneCenterCoordinates(order.zoneId) }
+            val hasCustomerPin = order.customerLat != null && order.customerLng != null
             HassaAnimatedEntrance(index = idx) {
               HassaCard {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -568,12 +677,30 @@ private fun CaptainDispatchTab(
                 Spacer(Modifier.height(6.dp))
                 Text(order.itemsSummary, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
                 Text("التسليم: ${order.deliveryAddress}", style = MaterialTheme.typography.bodySmall)
+                Spacer(Modifier.height(4.dp))
+                HassaStatusBadge(
+                  text = if (hasCustomerPin) "موقع الزبون محدد على الخريطة ✓" else "موقع الزبون وفق المنطقة",
+                  tone = if (hasCustomerPin) BadgeTone.SUCCESS else BadgeTone.NEUTRAL,
+                )
+                Spacer(Modifier.height(4.dp))
                 Text("الدفع: ${if (isAr) payment.labelAr else payment.labelEn} (${HassaPricingEngine.formatIqd(order.totalIqd, isAr)})", style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
                 Spacer(Modifier.height(8.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                  Text("أجرة التوصيل: ${HassaPricingEngine.formatIqd(order.captainEarningIqd, isAr)}", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = colors.success)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                  HassaSecondaryButton(
+                    text = if (isAr) "موقع الزبون" else "Map",
+                    onClick = {
+                      HassaLocationHelper.openExternalGoogleMaps(
+                        context = context,
+                        lat = order.customerLat ?: zoneCenter.first,
+                        lng = order.customerLng ?: zoneCenter.second,
+                        label = "${order.customerName} — ${order.deliveryAddress}",
+                        navigationMode = false,
+                      )
+                    },
+                  )
+                  Spacer(Modifier.weight(1f))
                   HassaPrimaryButton(
-                    text = "قبول التوصيل",
+                    text = "قبول التوصيل (${HassaPricingEngine.formatIqd(order.captainEarningIqd, isAr)})",
                     enabled = approval == ApprovalStatus.APPROVED && profile.available && !isBusy,
                     onClick = { onClaimOrder(order.id) },
                   )

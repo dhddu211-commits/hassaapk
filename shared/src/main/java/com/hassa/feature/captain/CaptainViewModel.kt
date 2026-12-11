@@ -96,6 +96,11 @@ class CaptainViewModel(
     }
   }
 
+  private val _liveCoords = MutableStateFlow<Pair<Double, Double>?>(null)
+  val liveCoords: StateFlow<Pair<Double, Double>?> = _liveCoords.asStateFlow()
+
+  private var lastLocationBroadcastMs: Long = 0L
+
   fun retry() {
     refreshTrigger.value += 1
   }
@@ -121,6 +126,9 @@ class CaptainViewModel(
   }
 
   fun setAvailability(available: Boolean, lat: Double?, lng: Double?) {
+    if (available && lat != null && lng != null) {
+      _liveCoords.value = lat to lng
+    }
     viewModelScope.launch {
       repository.setCaptainAvailabilityAndLocation(available, lat, lng)
         .onSuccess {
@@ -130,20 +138,43 @@ class CaptainViewModel(
     }
   }
 
-  fun claimOrder(orderId: String) {
+  fun publishLiveCaptainLocation(
+    activeOrderIds: List<String>,
+    lat: Double,
+    lng: Double,
+    force: Boolean = false,
+  ) {
+    _liveCoords.value = lat to lng
+    val now = System.currentTimeMillis()
+    if (!force && now - lastLocationBroadcastMs < 4_500L) return
+    lastLocationBroadcastMs = now
+    viewModelScope.launch {
+      activeOrderIds.forEach { orderId ->
+        repository.updateCaptainOrderLocation(orderId, lat, lng)
+      }
+      repository.setCaptainAvailabilityAndLocation(true, lat, lng)
+    }
+  }
+
+  fun claimOrder(orderId: String, captainLat: Double? = _liveCoords.value?.first, captainLng: Double? = _liveCoords.value?.second) {
     viewModelScope.launch {
       _isBusy.value = true
-      repository.claimDispatchOrder(orderId)
+      repository.claimDispatchOrder(orderId, captainLat, captainLng)
         .onSuccess { _actionMessage.value = "تم استلام مهمة التوصيل بنجاح" }
         .onFailure { _actionMessage.value = it.unwrapFirestoreMessage("تعذر قبول الطلب") }
       _isBusy.value = false
     }
   }
 
-  fun advanceDelivery(orderId: String, nextStatus: OrderStatus) {
+  fun advanceDelivery(
+    orderId: String,
+    nextStatus: OrderStatus,
+    captainLat: Double? = _liveCoords.value?.first,
+    captainLng: Double? = _liveCoords.value?.second,
+  ) {
     viewModelScope.launch {
       _isBusy.value = true
-      repository.advanceOrderStatusByCaptain(orderId, nextStatus)
+      repository.advanceOrderStatusByCaptain(orderId, nextStatus, captainLat, captainLng)
         .onSuccess { _actionMessage.value = "تم تحديث الحالة إلى: ${nextStatus.labelAr}" }
         .onFailure { _actionMessage.value = it.unwrapFirestoreMessage("تعذر تحديث الحالة") }
       _isBusy.value = false

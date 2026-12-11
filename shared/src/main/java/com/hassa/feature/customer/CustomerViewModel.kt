@@ -1,5 +1,6 @@
 package com.hassa.feature.customer
 
+import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -23,6 +24,7 @@ import com.hassa.shared.models.UserAccount
 import com.hassa.shared.models.UserAddress
 import com.hassa.shared.models.ZoneConfig
 import com.hassa.shared.network.HassaRepository
+import com.hassa.shared.utilities.HassaLocationHelper
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -39,6 +41,13 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+data class DetectedCustomerLocation(
+  val lat: Double,
+  val lng: Double,
+  val areaLabel: String,
+  val zone: NinevehZone,
+)
+
 data class CustomerCartState(
   val merchant: MerchantStore? = null,
   val items: List<CartItem> = emptyList(),
@@ -46,6 +55,8 @@ data class CustomerCartState(
   val couponPercent: Int = 0,
   val paymentMethod: PaymentMethod = PaymentMethod.CASH_ON_DELIVERY,
   val deliveryAddress: String = "",
+  val deliveryLat: Double? = null,
+  val deliveryLng: Double? = null,
   val notes: String = "",
 ) {
   val itemCount: Int get() = items.sumOf { it.quantity }
@@ -175,6 +186,12 @@ class CustomerViewModel(
       .catch { if (it is CancellationException) throw it }
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
+  private val _detectedLocation = MutableStateFlow<DetectedCustomerLocation?>(null)
+  val detectedLocation: StateFlow<DetectedCustomerLocation?> = _detectedLocation.asStateFlow()
+
+  private val _isDetectingLocation = MutableStateFlow(false)
+  val isDetectingLocation: StateFlow<Boolean> = _isDetectingLocation.asStateFlow()
+
   private val _actionMessage = MutableStateFlow<String?>(null)
   val actionMessage: StateFlow<String?> = _actionMessage.asStateFlow()
 
@@ -296,8 +313,64 @@ class CustomerViewModel(
         append(")")
       }
     }
-    _cart.update { it.copy(deliveryAddress = formatted) }
+    _cart.update {
+      it.copy(
+        deliveryAddress = formatted,
+        deliveryLat = address.lat ?: _detectedLocation.value?.lat,
+        deliveryLng = address.lng ?: _detectedLocation.value?.lng,
+      )
+    }
     _actionMessage.value = "تم اختيار عنوان (${address.label})"
+  }
+
+  fun detectCustomerLocation(
+    context: Context,
+    applyToCart: Boolean = true,
+    silentIfDenied: Boolean = false,
+  ) {
+    if (!HassaLocationHelper.hasLocationPermission(context)) {
+      if (!silentIfDenied) {
+        _actionMessage.value = "يرجى منح صلاحية الموقع لتحديد موقعك تلقائياً"
+      }
+      return
+    }
+    if (_isDetectingLocation.value) return
+    viewModelScope.launch {
+      _isDetectingLocation.value = true
+      val coords = HassaLocationHelper.fetchCurrentCoordinates(context)
+      if (coords != null) {
+        val (lat, lng) = coords
+        val zone = HassaLocationHelper.nearestNinevehZone(lat, lng)
+        val areaLabel = HassaLocationHelper.formatAreaLabelFromCoordinates(
+          context = context,
+          lat = lat,
+          lng = lng,
+          fallbackZone = zone,
+        )
+        _detectedLocation.value = DetectedCustomerLocation(
+          lat = lat,
+          lng = lng,
+          areaLabel = areaLabel,
+          zone = zone,
+        )
+        if (applyToCart) {
+          _selectedZone.value = zone
+          _cart.update { current ->
+            current.copy(
+              deliveryAddress = current.deliveryAddress.ifBlank { areaLabel },
+              deliveryLat = lat,
+              deliveryLng = lng,
+            )
+          }
+        }
+        if (!silentIfDenied) {
+          _actionMessage.value = "تم تحديد موقعك تلقائياً: $areaLabel"
+        }
+      } else if (!silentIfDenied) {
+        _actionMessage.value = "تعذر التقاط إشارة GPS حالياً، حاول في مكان مكشوف"
+      }
+      _isDetectingLocation.value = false
+    }
   }
 
   fun applyCoupon(code: String, offers: List<MerchantOffer>) {
@@ -343,7 +416,12 @@ class CustomerViewModel(
     val merchant = c.merchant ?: return
     if (c.items.isEmpty()) return
     val zone = _selectedZone.value
-    val address = c.deliveryAddress.ifBlank { "${zone.nameAr} - العنوان الافتراضي" }
+    val detected = _detectedLocation.value
+    val finalLat = c.deliveryLat ?: detected?.lat
+    val finalLng = c.deliveryLng ?: detected?.lng
+    val address = c.deliveryAddress.ifBlank {
+      detected?.areaLabel ?: "${zone.nameAr} - العنوان الافتراضي"
+    }
     val liveFee = liveFeeForZone(zone)
     val platform = platformConfigState.value
     val profileName = userProfile.value?.displayName.orEmpty()
@@ -358,6 +436,8 @@ class CustomerViewModel(
         couponCode = c.couponCode,
         couponDiscountPercent = c.couponPercent,
         notes = c.notes,
+        customerLat = finalLat,
+        customerLng = finalLng,
         customDeliveryFeeIqd = liveFee,
         commissionPercentOverride = merchant.commissionPercent.takeIf { it > 0.0 } ?: platform?.defaultCommissionPercent,
         captainSharePercentOverride = platform?.captainSharePercent,
@@ -365,8 +445,12 @@ class CustomerViewModel(
       )
       _isSubmitting.value = false
       result.onSuccess {
-        _cart.value = CustomerCartState(deliveryAddress = address)
-        _actionMessage.value = "تم إرسال طلبك بنجاح! يمكنك متابعة التتبع المباشر"
+        _cart.value = CustomerCartState(
+          deliveryAddress = address,
+          deliveryLat = finalLat,
+          deliveryLng = finalLng,
+        )
+        _actionMessage.value = "تم إرسال طلبك بنجاح! يمكنك متابعة الكابتن على الخريطة"
         onSuccess()
       }.onFailure { err ->
         _actionMessage.value = err.unwrapFirestoreMessage("تعذر إتمام الطلب")

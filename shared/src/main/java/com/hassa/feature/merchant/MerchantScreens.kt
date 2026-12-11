@@ -115,7 +115,12 @@ import com.hassa.shared.models.MerchantOffer
 import com.hassa.shared.models.MerchantStore
 import com.hassa.shared.models.ProductItem
 import com.hassa.shared.models.SettlementRecord
+import com.hassa.shared.core.HassaAppTarget
 import com.hassa.shared.network.HassaRepository
+import com.hassa.shared.notifications.HassaNotificationBellButton
+import com.hassa.shared.notifications.HassaNotificationCenterSheet
+import com.hassa.shared.notifications.HassaNotificationFeedTracker
+import com.hassa.shared.notifications.HassaNotificationPermissionEffect
 import com.hassa.shared.utilities.HassaAsyncOrDataImage
 import com.hassa.shared.utilities.HassaImageEncoder
 import kotlinx.coroutines.launch
@@ -152,6 +157,14 @@ fun MerchantAppRoot(
   val actionMessage by vm.actionMessage.collectAsStateWithLifecycle()
   val isBusy by vm.isBusy.collectAsStateWithLifecycle()
 
+  val context = LocalContext.current
+  val notifTracker = remember(currentUserId, isAr) { HassaNotificationFeedTracker(HassaAppTarget.MERCHANT, isAr) }
+  val notifications by notifTracker.notifications.collectAsStateWithLifecycle()
+  val unreadNotifCount = remember(notifications) { notifications.count { !it.read } }
+  var showNotificationsSheet by remember { mutableStateOf(false) }
+
+  HassaNotificationPermissionEffect()
+
   var selectedTab by rememberSaveable { mutableStateOf("orders") }
   val navigateToTab: (String) -> Unit = { selectedTab = it }
   var showAddProductDialog by remember { mutableStateOf(false) }
@@ -159,6 +172,15 @@ fun MerchantAppRoot(
   var deletingProduct by remember { mutableStateOf<ProductItem?>(null) }
   var showAddOfferDialog by remember { mutableStateOf(false) }
   val snackbarHostState = remember { SnackbarHostState() }
+
+  LaunchedEffect(storesState, ordersState, settlementsState) {
+    notifTracker.onMerchantStateUpdated(
+      context = context,
+      stores = (storesState as? UiState.Success)?.data.orEmpty(),
+      orders = (ordersState as? UiState.Success)?.data.orEmpty(),
+      settlements = (settlementsState as? UiState.Success)?.data.orEmpty(),
+    )
+  }
 
   LaunchedEffect(actionMessage) {
     actionMessage?.let {
@@ -190,6 +212,11 @@ fun MerchantAppRoot(
       if (onSwitchPortal != null) {
         TextButton(onClick = onSwitchPortal) { Text(if (isAr) "البوابة" else "Portal") }
       }
+      HassaNotificationBellButton(
+        unreadCount = unreadNotifCount,
+        isAr = isAr,
+        onClick = { showNotificationsSheet = true },
+      )
       IconButton(onClick = vm::retry) {
         Icon(Icons.Default.Refresh, contentDescription = if (isAr) "تحديث" else "Refresh")
       }
@@ -416,6 +443,16 @@ fun MerchantAppRoot(
         vm.createOffer(activeStore.id, code, title, discount, minOrder)
         showAddOfferDialog = false
       },
+    )
+  }
+
+  if (showNotificationsSheet) {
+    HassaNotificationCenterSheet(
+      notifications = notifications,
+      isAr = isAr,
+      onMarkAllRead = notifTracker::markAllRead,
+      onClearAll = notifTracker::clearAll,
+      onDismiss = { showNotificationsSheet = false },
     )
   }
 }

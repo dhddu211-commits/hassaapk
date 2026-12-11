@@ -528,6 +528,8 @@ class HassaRepository(
     couponCode: String,
     couponDiscountPercent: Int,
     notes: String,
+    customerLat: Double? = null,
+    customerLng: Double? = null,
     customDeliveryFeeIqd: Long? = null,
     commissionPercentOverride: Double? = null,
     captainSharePercentOverride: Double? = null,
@@ -564,6 +566,8 @@ class HassaRepository(
         zoneId = zone.id,
         categoryId = merchant.categoryId,
         deliveryAddress = deliveryAddress.trim().take(300),
+        customerLat = customerLat?.takeIf { it in -90.0..90.0 },
+        customerLng = customerLng?.takeIf { it in -180.0..180.0 },
         notes = notes.trim().take(400),
         paymentMethod = paymentMethod.name,
         couponCode = couponCode.trim().uppercase(),
@@ -607,14 +611,47 @@ class HassaRepository(
     }
   }
 
-  suspend fun claimDispatchOrder(orderId: String): Result<Unit> {
+  suspend fun claimDispatchOrder(
+    orderId: String,
+    captainLat: Double? = null,
+    captainLng: Double? = null,
+  ): Result<Unit> {
     return try {
       val uid = requireUserId()
+      val payload = mutableMapOf<String, Any>(
+        "captainUid" to uid,
+        "status" to OrderStatus.CAPTAIN_ASSIGNED.name,
+        "dispatchOpen" to false,
+        "updatedAt" to FieldValue.serverTimestamp(),
+      )
+      if (captainLat != null && captainLng != null && captainLat in -90.0..90.0 && captainLng in -180.0..180.0) {
+        payload["captainLat"] = captainLat
+        payload["captainLng"] = captainLng
+        payload["captainLocationUpdatedAt"] = FieldValue.serverTimestamp()
+      }
+      db.collection("orders").document(orderId).update(payload).await()
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, "orders/$orderId")
+      Result.failure(e)
+    }
+  }
+
+  suspend fun updateCaptainOrderLocation(
+    orderId: String,
+    captainLat: Double,
+    captainLng: Double,
+  ): Result<Unit> {
+    return try {
+      requireUserId()
+      require(captainLat in -90.0..90.0 && captainLng in -180.0..180.0) { "إحداثيات غير صالحة" }
       db.collection("orders").document(orderId).update(
         mapOf(
-          "captainUid" to uid,
-          "status" to OrderStatus.CAPTAIN_ASSIGNED.name,
-          "dispatchOpen" to false,
+          "captainLat" to captainLat,
+          "captainLng" to captainLng,
+          "captainLocationUpdatedAt" to FieldValue.serverTimestamp(),
           "updatedAt" to FieldValue.serverTimestamp(),
         ),
       ).await()
@@ -627,15 +664,24 @@ class HassaRepository(
     }
   }
 
-  suspend fun advanceOrderStatusByCaptain(orderId: String, nextStatus: OrderStatus): Result<Unit> {
+  suspend fun advanceOrderStatusByCaptain(
+    orderId: String,
+    nextStatus: OrderStatus,
+    captainLat: Double? = null,
+    captainLng: Double? = null,
+  ): Result<Unit> {
     return try {
       requireUserId()
-      db.collection("orders").document(orderId).update(
-        mapOf(
-          "status" to nextStatus.name,
-          "updatedAt" to FieldValue.serverTimestamp(),
-        ),
-      ).await()
+      val payload = mutableMapOf<String, Any>(
+        "status" to nextStatus.name,
+        "updatedAt" to FieldValue.serverTimestamp(),
+      )
+      if (nextStatus != OrderStatus.DELIVERED && captainLat != null && captainLng != null && captainLat in -90.0..90.0 && captainLng in -180.0..180.0) {
+        payload["captainLat"] = captainLat
+        payload["captainLng"] = captainLng
+        payload["captainLocationUpdatedAt"] = FieldValue.serverTimestamp()
+      }
+      db.collection("orders").document(orderId).update(payload).await()
       Result.success(Unit)
     } catch (e: CancellationException) {
       throw e

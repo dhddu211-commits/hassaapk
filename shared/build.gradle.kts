@@ -47,4 +47,6 @@ dependencies {
   api(libs.kotlinx.coroutines.android)
   api(libs.kotlinx.coroutines.core)
   api(libs.play.services.location)
+  api(libs.play.services.maps)
+  api(libs.maps.compose)
 }
