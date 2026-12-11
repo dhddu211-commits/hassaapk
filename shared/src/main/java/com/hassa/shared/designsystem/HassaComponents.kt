@@ -1,15 +1,26 @@
 package com.hassa.shared.designsystem
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -29,10 +40,13 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.ErrorOutline
@@ -65,6 +79,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -72,7 +87,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -87,6 +104,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hassa.shared.R
+import com.hassa.shared.core.OrderStatus
 
 @Composable
 fun HassaPrimaryButton(
@@ -100,23 +118,34 @@ fun HassaPrimaryButton(
 ) {
   val haptic = LocalHapticFeedback.current
   val colors = LocalHassaColors.current
+  val interactionSource = remember { MutableInteractionSource() }
+  val pressed by interactionSource.collectIsPressedAsState()
+  val scale by animateFloatAsState(
+    targetValue = if (pressed && enabled && !loading) 0.96f else 1f,
+    animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+    label = "primary_btn_scale",
+  )
+
   Button(
     onClick = {
       haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
       onClick()
     },
     enabled = enabled && !loading,
+    interactionSource = interactionSource,
     modifier = modifier
+      .graphicsLayer { scaleX = scale; scaleY = scale }
       .heightIn(min = 48.dp)
       .minimumInteractiveComponentSize()
       .let { if (testTag != null) it.testTag(testTag) else it },
-    shape = RoundedCornerShape(10.dp),
+    shape = RoundedCornerShape(12.dp),
     colors = ButtonDefaults.buttonColors(
       containerColor = colors.primary,
       contentColor = colors.onPrimary,
       disabledContainerColor = colors.surfaceVariant,
       disabledContentColor = colors.disabled,
     ),
+    elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp, pressedElevation = 0.dp),
     contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
   ) {
     if (loading) {
@@ -144,15 +173,29 @@ fun HassaSecondaryButton(
   icon: ImageVector? = null,
   testTag: String? = null,
 ) {
+  val haptic = LocalHapticFeedback.current
   val colors = LocalHassaColors.current
+  val interactionSource = remember { MutableInteractionSource() }
+  val pressed by interactionSource.collectIsPressedAsState()
+  val scale by animateFloatAsState(
+    targetValue = if (pressed && enabled) 0.96f else 1f,
+    animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+    label = "secondary_btn_scale",
+  )
+
   OutlinedButton(
-    onClick = onClick,
+    onClick = {
+      haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+      onClick()
+    },
     enabled = enabled,
+    interactionSource = interactionSource,
     modifier = modifier
+      .graphicsLayer { scaleX = scale; scaleY = scale }
       .heightIn(min = 48.dp)
       .minimumInteractiveComponentSize()
       .let { if (testTag != null) it.testTag(testTag) else it },
-    shape = RoundedCornerShape(10.dp),
+    shape = RoundedCornerShape(12.dp),
     border = BorderStroke(1.5.dp, if (enabled) colors.secondaryTextAccessible else colors.outline),
     colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.secondaryTextAccessible),
     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
@@ -174,15 +217,29 @@ fun HassaDestructiveButton(
   icon: ImageVector? = null,
   testTag: String? = null,
 ) {
+  val haptic = LocalHapticFeedback.current
   val colors = LocalHassaColors.current
+  val interactionSource = remember { MutableInteractionSource() }
+  val pressed by interactionSource.collectIsPressedAsState()
+  val scale by animateFloatAsState(
+    targetValue = if (pressed && enabled) 0.96f else 1f,
+    animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+    label = "destructive_btn_scale",
+  )
+
   Button(
-    onClick = onClick,
+    onClick = {
+      haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+      onClick()
+    },
     enabled = enabled,
+    interactionSource = interactionSource,
     modifier = modifier
+      .graphicsLayer { scaleX = scale; scaleY = scale }
       .heightIn(min = 48.dp)
       .minimumInteractiveComponentSize()
       .let { if (testTag != null) it.testTag(testTag) else it },
-    shape = RoundedCornerShape(10.dp),
+    shape = RoundedCornerShape(12.dp),
     colors = ButtonDefaults.buttonColors(
       containerColor = colors.error,
       contentColor = Color.White,
@@ -247,7 +304,7 @@ fun HassaTextField(
       } else null,
       visualTransformation = if (isPassword && !passwordVisible) PasswordVisualTransformation() else VisualTransformation.None,
       keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
-      shape = RoundedCornerShape(10.dp),
+      shape = RoundedCornerShape(12.dp),
       colors = OutlinedTextFieldDefaults.colors(
         focusedBorderColor = colors.secondaryTextAccessible,
         unfocusedBorderColor = colors.outline,
@@ -284,7 +341,7 @@ fun HassaSearchField(
     onValueChange = onQueryChange,
     singleLine = true,
     placeholder = { Text(placeholder, color = colors.textSecondary, style = MaterialTheme.typography.bodyMedium) },
-    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = colors.textSecondary) },
+    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = colors.secondaryTextAccessible) },
     trailingIcon = if (query.isNotEmpty()) {
       {
         IconButton(onClick = { onQueryChange("") }) {
@@ -292,7 +349,7 @@ fun HassaSearchField(
         }
       }
     } else null,
-    shape = RoundedCornerShape(12.dp),
+    shape = RoundedCornerShape(14.dp),
     colors = OutlinedTextFieldDefaults.colors(
       focusedBorderColor = colors.secondaryTextAccessible,
       unfocusedBorderColor = colors.outline,
@@ -324,7 +381,7 @@ fun HassaStatusBadge(
   }
   Surface(
     color = bg,
-    shape = RoundedCornerShape(8.dp),
+    shape = RoundedCornerShape(9.dp),
     modifier = modifier,
   ) {
     Text(
@@ -339,6 +396,48 @@ fun HassaStatusBadge(
 }
 
 @Composable
+fun HassaLivePulseBadge(
+  text: String,
+  isLive: Boolean,
+  modifier: Modifier = Modifier,
+) {
+  val colors = LocalHassaColors.current
+  val infinite = rememberInfiniteTransition(label = "live_pulse")
+  val pulseScale by infinite.animateFloat(
+    initialValue = 0.85f,
+    targetValue = 1.35f,
+    animationSpec = infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+    label = "pulse_scale",
+  )
+  val dotColor = if (isLive) colors.success else colors.warning
+  Surface(
+    color = dotColor.copy(alpha = 0.13f),
+    shape = RoundedCornerShape(999.dp),
+    modifier = modifier,
+  ) {
+    Row(
+      modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+      Box(
+        modifier = Modifier
+          .size(8.dp)
+          .scale(if (isLive) pulseScale else 1f)
+          .clip(CircleShape)
+          .background(dotColor),
+      )
+      Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+        color = dotColor,
+        maxLines = 1,
+      )
+    }
+  }
+}
+
+@Composable
 fun HassaCard(
   modifier: Modifier = Modifier,
   onClick: (() -> Unit)? = null,
@@ -347,26 +446,57 @@ fun HassaCard(
 ) {
   val colors = LocalHassaColors.current
   if (onClick != null) {
+    val haptic = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+      targetValue = if (pressed) 0.98f else 1f,
+      animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow),
+      label = "card_press_scale",
+    )
     Card(
-      onClick = onClick,
-      modifier = modifier,
-      shape = RoundedCornerShape(14.dp),
+      onClick = {
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        onClick()
+      },
+      interactionSource = interactionSource,
+      modifier = modifier.graphicsLayer { scaleX = scale; scaleY = scale },
+      shape = RoundedCornerShape(16.dp),
       colors = CardDefaults.cardColors(containerColor = containerColor),
       border = BorderStroke(1.dp, colors.outline.copy(alpha = 0.65f)),
-      elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+      elevation = CardDefaults.cardElevation(defaultElevation = 2.dp, pressedElevation = 0.dp),
     ) {
       Column(modifier = Modifier.padding(HassaSpacing.lg), content = content)
     }
   } else {
     Card(
       modifier = modifier,
-      shape = RoundedCornerShape(14.dp),
+      shape = RoundedCornerShape(16.dp),
       colors = CardDefaults.cardColors(containerColor = containerColor),
       border = BorderStroke(1.dp, colors.outline.copy(alpha = 0.65f)),
       elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
     ) {
       Column(modifier = Modifier.padding(HassaSpacing.lg), content = content)
     }
+  }
+}
+
+@Composable
+fun HassaAnimatedEntrance(
+  index: Int = 0,
+  content: @Composable () -> Unit,
+) {
+  var visible by remember { mutableStateOf(false) }
+  LaunchedEffect(Unit) { visible = true }
+  val delayMs = (index.coerceAtMost(8) * 35)
+  AnimatedVisibility(
+    visible = visible,
+    enter = fadeIn(tween(260, delayMillis = delayMs)) + slideInVertically(
+      animationSpec = tween(280, delayMillis = delayMs, easing = FastOutSlowInEasing),
+      initialOffsetY = { it / 10 },
+    ),
+  ) {
+    content()
   }
 }
 
@@ -404,13 +534,13 @@ fun HassaStatCard(
       )
       Surface(
         color = accent.copy(alpha = 0.14f),
-        shape = RoundedCornerShape(8.dp),
+        shape = RoundedCornerShape(10.dp),
       ) {
         Icon(
           imageVector = icon,
           contentDescription = null,
           tint = accent,
-          modifier = Modifier.padding(6.dp).size(18.dp),
+          modifier = Modifier.padding(7.dp).size(18.dp),
         )
       }
     }
@@ -429,6 +559,111 @@ fun HassaStatCard(
         style = MaterialTheme.typography.labelSmall,
         color = colors.textSecondary,
       )
+    }
+  }
+}
+
+@Composable
+fun HassaOrderTimelineStepper(
+  currentStatus: OrderStatus,
+  isAr: Boolean,
+  modifier: Modifier = Modifier,
+) {
+  val colors = LocalHassaColors.current
+  val steps = remember { OrderStatus.trackingTimeline() }
+  val infinite = rememberInfiniteTransition(label = "step_pulse")
+  val activeScale by infinite.animateFloat(
+    initialValue = 1f,
+    targetValue = 1.18f,
+    animationSpec = infiniteRepeatable(tween(750, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+    label = "active_step_scale",
+  )
+
+  Column(modifier = modifier.fillMaxWidth()) {
+    steps.forEachIndexed { idx, step ->
+      val reached = currentStatus.stepIndex >= step.stepIndex && currentStatus.stepIndex >= 0
+      val isCurrent = step == currentStatus
+      val isLast = idx == steps.lastIndex
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Top,
+      ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+          Surface(
+            color = when {
+              isCurrent -> HassaPalette.PrimaryYellow
+              reached -> colors.success
+              else -> colors.surfaceVariant
+            },
+            shape = CircleShape,
+            modifier = Modifier
+              .size(26.dp)
+              .scale(if (isCurrent) activeScale else 1f),
+          ) {
+            Box(contentAlignment = Alignment.Center) {
+              if (reached) {
+                Icon(
+                  imageVector = Icons.Default.Check,
+                  contentDescription = null,
+                  tint = if (isCurrent) HassaPalette.Navy else Color.White,
+                  modifier = Modifier.size(15.dp),
+                )
+              } else {
+                Text(
+                  text = "${idx + 1}",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = colors.textSecondary,
+                )
+              }
+            }
+          }
+          if (!isLast) {
+            Box(
+              modifier = Modifier
+                .width(2.dp)
+                .height(22.dp)
+                .background(if (currentStatus.stepIndex > step.stepIndex) colors.success else colors.outline),
+            )
+          }
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.padding(top = 2.dp, bottom = if (isLast) 0.dp else 10.dp)) {
+          Text(
+            text = if (isAr) step.labelAr else step.labelEn,
+            style = MaterialTheme.typography.bodyMedium.copy(
+              fontWeight = if (isCurrent) FontWeight.Bold else if (reached) FontWeight.SemiBold else FontWeight.Normal,
+            ),
+            color = if (reached) colors.textPrimary else colors.textSecondary,
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+fun HassaMaintenanceBanner(
+  visible: Boolean,
+  message: String,
+) {
+  val colors = LocalHassaColors.current
+  AnimatedVisibility(visible = visible) {
+    Surface(
+      color = colors.error.copy(alpha = 0.14f),
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = HassaSpacing.lg, vertical = HassaSpacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Icon(Icons.Default.Build, contentDescription = null, tint = colors.error, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(
+          text = message.ifBlank { "تجري حالياً أعمال تحديث وصيانة للمنصة، قد تتأخر بعض الطلبات مؤقتاً." },
+          style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+          color = colors.error,
+        )
+      }
     }
   }
 }
@@ -453,7 +688,7 @@ fun HassaSkeletonList(
     repeat(count) {
       Surface(
         color = colors.surfaceVariant.copy(alpha = alpha),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         modifier = Modifier.fillMaxWidth().height(92.dp),
       ) {}
     }
@@ -594,6 +829,7 @@ fun HassaAdaptiveScaffold(
   content: @Composable (PaddingValues) -> Unit,
 ) {
   val colors = LocalHassaColors.current
+  val haptic = LocalHapticFeedback.current
   BoxWithConstraints(modifier = Modifier.fillMaxSize().background(colors.background)) {
     val useRail = maxWidth >= 680.dp
     Scaffold(
@@ -604,12 +840,21 @@ fun HassaAdaptiveScaffold(
       topBar = {
         TopAppBar(
           title = {
-            Text(
-              text = title,
-              style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Text(
+                text = title,
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+              )
+              if (isOnline) {
+                HassaLivePulseBadge(text = "مباشر", isLive = true)
+              }
+            }
           },
           navigationIcon = {
             if (onBackClick != null) {
@@ -636,13 +881,22 @@ fun HassaAdaptiveScaffold(
           ) {
             navItems.forEach { item ->
               val selected = item.id == selectedNavId
+              val iconScale by animateFloatAsState(
+                targetValue = if (selected) 1.15f else 1f,
+                animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                label = "nav_icon_${item.id}",
+              )
               NavigationBarItem(
                 selected = selected,
-                onClick = { onSelectNav(item.id) },
+                onClick = {
+                  haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                  onSelectNav(item.id)
+                },
                 icon = {
                   Icon(
                     imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
                     contentDescription = item.label,
+                    modifier = Modifier.scale(iconScale),
                   )
                 },
                 label = {
@@ -680,7 +934,10 @@ fun HassaAdaptiveScaffold(
               val selected = item.id == selectedNavId
               NavigationRailItem(
                 selected = selected,
-                onClick = { onSelectNav(item.id) },
+                onClick = {
+                  haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                  onSelectNav(item.id)
+                },
                 icon = {
                   Icon(
                     imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
@@ -704,7 +961,15 @@ fun HassaAdaptiveScaffold(
             contentAlignment = Alignment.TopCenter,
           ) {
             Box(modifier = Modifier.widthIn(max = 900.dp).fillMaxSize()) {
-              content(PaddingValues(0.dp))
+              AnimatedContent(
+                targetState = selectedNavId,
+                transitionSpec = {
+                  fadeIn(tween(210)) togetherWith fadeOut(tween(150))
+                },
+                label = "scaffold_tab_transition",
+              ) { _ ->
+                content(PaddingValues(0.dp))
+              }
             }
           }
         }

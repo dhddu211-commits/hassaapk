@@ -23,10 +23,11 @@ import com.google.firebase.auth.auth
 import com.hassa.shared.core.AppLanguage
 import com.hassa.shared.core.HassaAppTarget
 import com.hassa.shared.core.ThemeModePreference
-import com.hassa.shared.designsystem.HassaPalette
+import com.hassa.shared.designsystem.HassaLaunchSplashOverlay
 import com.hassa.shared.designsystem.HassaTheme
 import com.hassa.shared.designsystem.ThemePreferencesRepository
 import com.hassa.shared.utilities.HassaNetworkMonitor
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 object HassaFirebaseBootstrap {
@@ -81,8 +82,13 @@ fun HassaStandaloneAppEntry(
   val credentialContext = remember(context) { context.findActivity() ?: context }
   val credentialManager = remember(credentialContext) { CredentialManager.create(credentialContext) }
   var isCheckingAuth by remember { mutableStateOf(auth.currentUser == null) }
+  var minSplashActive by remember { mutableStateOf(true) }
 
   LaunchedEffect(Unit) {
+    launch {
+      delay(1250L)
+      minSplashActive = false
+    }
     if (auth.currentUser == null) {
       attemptAutoSignIn(
         context = credentialContext,
@@ -112,40 +118,46 @@ fun HassaStandaloneAppEntry(
   }
 
   HassaTheme(themeMode = themeMode, language = language) {
-    val user = currentUser
-    when {
-      isCheckingAuth && user == null -> {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-          CircularProgressIndicator(color = HassaPalette.PrimaryYellow)
+    Box(modifier = Modifier.fillMaxSize()) {
+      val user = currentUser
+      when {
+        isCheckingAuth && user == null -> {
+          Box(modifier = Modifier.fillMaxSize())
         }
-      }
 
-      user == null -> {
-        HassaAuthScreen(
-          appTarget = appTarget,
-          webClientId = webClientId,
-          language = language,
-          onToggleLanguage = toggleLanguage,
-          onAuthSuccess = { isCheckingAuth = false },
-        )
-      }
+        user == null -> {
+          HassaAuthScreen(
+            appTarget = appTarget,
+            webClientId = webClientId,
+            language = language,
+            onToggleLanguage = toggleLanguage,
+            onAuthSuccess = { isCheckingAuth = false },
+          )
+        }
 
-      else -> {
-        key(user.uid) {
-          authenticatedContent(
-            user.uid,
-            user.email.orEmpty(),
-            databaseId,
-            isOnline,
-            language,
-            themeMode,
-            cycleThemeMode,
-            toggleLanguage,
-          ) {
-            signOut(credentialManager = credentialManager, scope = scope)
+        else -> {
+          key(user.uid) {
+            authenticatedContent(
+              user.uid,
+              user.email.orEmpty(),
+              databaseId,
+              isOnline,
+              language,
+              themeMode,
+              cycleThemeMode,
+              toggleLanguage,
+            ) {
+              signOut(credentialManager = credentialManager, scope = scope)
+            }
           }
         }
       }
+
+      HassaLaunchSplashOverlay(
+        visible = minSplashActive || (isCheckingAuth && user == null),
+        appTarget = appTarget,
+        language = language,
+      )
     }
   }
 }

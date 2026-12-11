@@ -196,6 +196,12 @@ class AdminViewModel(
     }
   }
 
+  fun updateOrderDispatch(orderId: String, status: OrderStatus, dispatchOpen: Boolean, captainUid: String) {
+    runAction("تم تحديث حالة التوصيل للطلب") {
+      repository.adminUpdateOrderDispatch(orderId, status, dispatchOpen, captainUid)
+    }
+  }
+
   fun createSettlement(
     targetUid: String,
     targetName: String,

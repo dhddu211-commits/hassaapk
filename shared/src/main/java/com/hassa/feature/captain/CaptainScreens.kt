@@ -5,6 +5,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -22,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.DeliveryDining
 import androidx.compose.material.icons.filled.DirectionsBike
 import androidx.compose.material.icons.filled.GpsFixed
@@ -36,6 +38,7 @@ import androidx.compose.material.icons.outlined.DirectionsBike
 import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -67,6 +70,7 @@ import com.hassa.shared.core.ApprovalStatus
 import com.hassa.shared.core.HassaPricingEngine
 import com.hassa.shared.core.NinevehZone
 import com.hassa.shared.core.OrderStatus
+import com.hassa.shared.core.PaymentMethod
 import com.hassa.shared.core.ThemeModePreference
 import com.hassa.shared.core.UiState
 import com.hassa.shared.core.VehicleType
@@ -74,10 +78,14 @@ import com.hassa.shared.core.formatSettlementStatus
 import com.hassa.shared.core.formatTicketStatus
 import com.hassa.shared.designsystem.BadgeTone
 import com.hassa.shared.designsystem.HassaAdaptiveScaffold
+import com.hassa.shared.designsystem.HassaAnimatedEntrance
 import com.hassa.shared.designsystem.HassaCard
 import com.hassa.shared.designsystem.HassaEmptyState
 import com.hassa.shared.designsystem.HassaErrorState
+import com.hassa.shared.designsystem.HassaLivePulseBadge
+import com.hassa.shared.designsystem.HassaMaintenanceBanner
 import com.hassa.shared.designsystem.HassaNavItem
+import com.hassa.shared.designsystem.HassaOrderTimelineStepper
 import com.hassa.shared.designsystem.HassaPrimaryButton
 import com.hassa.shared.designsystem.HassaSecondaryButton
 import com.hassa.shared.designsystem.HassaSkeletonList
@@ -122,6 +130,7 @@ fun CaptainAppRoot(
   val myOrdersState by vm.myOrdersState.collectAsStateWithLifecycle()
   val settlementsState by vm.settlementsState.collectAsStateWithLifecycle()
   val ticketsState by vm.ticketsState.collectAsStateWithLifecycle()
+  val platformConfig by vm.platformConfigState.collectAsStateWithLifecycle()
   val actionMessage by vm.actionMessage.collectAsStateWithLifecycle()
   val isBusy by vm.isBusy.collectAsStateWithLifecycle()
 
@@ -160,10 +169,19 @@ fun CaptainAppRoot(
           Text(if (isAr) "البوابة" else "Portal")
         }
       }
+      IconButton(onClick = vm::retry) {
+        Icon(Icons.Default.Refresh, contentDescription = if (isAr) "تحديث" else "Refresh")
+      }
     },
     snackbarHost = { SnackbarHost(snackbarHostState) },
   ) { _ ->
-    when (selectedTab) {
+    Column(modifier = Modifier.fillMaxSize()) {
+      HassaMaintenanceBanner(
+        visible = platformConfig?.serviceEnabled == false,
+        message = platformConfig?.maintenanceMessageAr.orEmpty(),
+      )
+      Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+        when (selectedTab) {
       "dispatch" -> {
         when (val state = profileState) {
           is UiState.Loading -> HassaSkeletonList()
@@ -249,6 +267,8 @@ fun CaptainAppRoot(
         onSignOut = onSignOut,
         onRetry = vm::retry,
       )
+    }
+      }
     }
   }
 }
@@ -381,14 +401,19 @@ private fun CaptainDispatchTab(
             Text(profile.fullName, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold))
             Text("${NinevehZone.fromId(profile.zoneId).nameAr} • ${VehicleType.fromRaw(profile.vehicleType).labelAr}", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
             Spacer(Modifier.height(6.dp))
-            HassaStatusBadge(
-              text = approval.labelAr,
-              tone = when (approval) {
-                ApprovalStatus.APPROVED -> BadgeTone.SUCCESS
-                ApprovalStatus.PENDING -> BadgeTone.WARNING
-                else -> BadgeTone.ERROR
-              },
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+              HassaStatusBadge(
+                text = approval.labelAr,
+                tone = when (approval) {
+                  ApprovalStatus.APPROVED -> BadgeTone.SUCCESS
+                  ApprovalStatus.PENDING -> BadgeTone.WARNING
+                  else -> BadgeTone.ERROR
+                },
+              )
+              if (profile.available) {
+                HassaLivePulseBadge(text = if (isAr) "متصل للطلبات" else "Online", isLive = true)
+              }
+            }
           }
           Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Switch(
@@ -448,8 +473,9 @@ private fun CaptainDispatchTab(
         item {
           Text("مهمتك الحالية النشطة", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
         }
-        itemsIndexed(activeOrders, key = { idx, order -> order.id.ifBlank { "active_$idx" } }) { _, order ->
+        itemsIndexed(activeOrders, key = { idx, order -> order.id.ifBlank { "active_$idx" } }) { idx, order ->
           val st = OrderStatus.fromRaw(order.status)
+          val payment = PaymentMethod.fromRaw(order.paymentMethod)
           val nextStep = when (st) {
             OrderStatus.CAPTAIN_ASSIGNED -> OrderStatus.CAPTAIN_TO_PICKUP
             OrderStatus.CAPTAIN_TO_PICKUP -> OrderStatus.CAPTAIN_PICKED_UP
@@ -457,24 +483,43 @@ private fun CaptainDispatchTab(
             OrderStatus.CAPTAIN_ON_THE_WAY -> OrderStatus.DELIVERED
             else -> null
           }
-          HassaCard {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-              Text(order.merchantName, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
-              HassaStatusBadge(text = st.labelAr, tone = BadgeTone.PRIMARY)
-            }
-            Spacer(Modifier.height(6.dp))
-            Text("الزبون: ${order.customerName}", style = MaterialTheme.typography.bodySmall)
-            Text("عنوان التسليم: ${order.deliveryAddress}", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
-            Text("أجرتك: ${HassaPricingEngine.formatIqd(order.captainEarningIqd, isAr)}", style = MaterialTheme.typography.labelLarge, color = colors.success)
-            if (nextStep != null) {
+          HassaAnimatedEntrance(index = idx) {
+            HassaCard {
+              Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(order.merchantName, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                HassaStatusBadge(text = st.labelAr, tone = BadgeTone.PRIMARY)
+              }
+              Spacer(Modifier.height(6.dp))
+              Text("الزبون: ${order.customerName}", style = MaterialTheme.typography.bodySmall)
+              Text("الطلبات: ${order.itemsSummary}", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+              Text("عنوان التسليم: ${order.deliveryAddress} (${NinevehZone.fromId(order.zoneId).nameAr})", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+              if (order.notes.isNotBlank()) {
+                Text("ملاحظات: ${order.notes}", style = MaterialTheme.typography.bodySmall, color = colors.warning)
+              }
+              Spacer(Modifier.height(6.dp))
+              Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                HassaStatusBadge(
+                  text = if (payment == PaymentMethod.CASH_ON_DELIVERY) {
+                    "تحصيل نقدي: ${HassaPricingEngine.formatIqd(order.totalIqd, isAr)}"
+                  } else {
+                    if (isAr) payment.labelAr else payment.labelEn
+                  },
+                  tone = if (payment == PaymentMethod.CASH_ON_DELIVERY) BadgeTone.WARNING else BadgeTone.INFO,
+                )
+                Text("أجرتك: ${HassaPricingEngine.formatIqd(order.captainEarningIqd, isAr)}", style = MaterialTheme.typography.labelLarge, color = colors.success)
+              }
               Spacer(Modifier.height(HassaSpacing.md))
-              HassaPrimaryButton(
-                text = "تحديث إلى: ${nextStep.labelAr}",
-                icon = Icons.Default.CheckCircle,
-                loading = isBusy,
-                modifier = Modifier.fillMaxWidth(),
-                onClick = { onAdvanceOrder(order.id, nextStep) },
-              )
+              HassaOrderTimelineStepper(currentStatus = st, isAr = isAr)
+              if (nextStep != null) {
+                Spacer(Modifier.height(HassaSpacing.md))
+                HassaPrimaryButton(
+                  text = "تحديث إلى: ${nextStep.labelAr}",
+                  icon = Icons.Default.CheckCircle,
+                  loading = isBusy,
+                  modifier = Modifier.fillMaxWidth(),
+                  onClick = { onAdvanceOrder(order.id, nextStep) },
+                )
+              }
             }
           }
         }
@@ -497,23 +542,27 @@ private fun CaptainDispatchTab(
             )
           }
         } else {
-          itemsIndexed(openOrdersState.data, key = { idx, order -> order.id.ifBlank { "open_$idx" } }) { _, order ->
-            HassaCard {
-              Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(order.merchantName, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
-                HassaStatusBadge(text = NinevehZone.fromId(order.zoneId).nameAr, tone = BadgeTone.INFO)
-              }
-              Spacer(Modifier.height(6.dp))
-              Text(order.itemsSummary, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
-              Text("التسليم: ${order.deliveryAddress}", style = MaterialTheme.typography.bodySmall)
-              Spacer(Modifier.height(8.dp))
-              Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("أجرة التوصيل: ${HassaPricingEngine.formatIqd(order.captainEarningIqd, isAr)}", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = colors.success)
-                HassaPrimaryButton(
-                  text = "قبول التوصيل",
-                  enabled = approval == ApprovalStatus.APPROVED && profile.available && !isBusy,
-                  onClick = { onClaimOrder(order.id) },
-                )
+          itemsIndexed(openOrdersState.data, key = { idx, order -> order.id.ifBlank { "open_$idx" } }) { idx, order ->
+            val payment = PaymentMethod.fromRaw(order.paymentMethod)
+            HassaAnimatedEntrance(index = idx) {
+              HassaCard {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                  Text(order.merchantName, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                  HassaStatusBadge(text = NinevehZone.fromId(order.zoneId).nameAr, tone = BadgeTone.INFO)
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(order.itemsSummary, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+                Text("التسليم: ${order.deliveryAddress}", style = MaterialTheme.typography.bodySmall)
+                Text("الدفع: ${if (isAr) payment.labelAr else payment.labelEn} (${HassaPricingEngine.formatIqd(order.totalIqd, isAr)})", style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
+                Spacer(Modifier.height(8.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                  Text("أجرة التوصيل: ${HassaPricingEngine.formatIqd(order.captainEarningIqd, isAr)}", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = colors.success)
+                  HassaPrimaryButton(
+                    text = "قبول التوصيل",
+                    enabled = approval == ApprovalStatus.APPROVED && profile.available && !isBusy,
+                    onClick = { onClaimOrder(order.id) },
+                  )
+                }
               }
             }
           }

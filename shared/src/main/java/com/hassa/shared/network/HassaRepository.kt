@@ -88,9 +88,9 @@ class HassaRepository(
         val safeRole = if (role in listOf("CUSTOMER", "CAPTAIN", "MERCHANT")) role else "CUSTOMER"
         val account = UserAccount(
           userId = uid,
-          displayName = currentDisplayName(),
-          email = currentEmail(),
-          photoUrl = auth.currentUser?.photoUrl?.toString().orEmpty(),
+          displayName = currentDisplayName().take(100),
+          email = currentEmail().take(120),
+          photoUrl = auth.currentUser?.photoUrl?.toString().orEmpty().take(500),
           defaultZoneId = NinevehZone.QAYYARAH.id,
           preferredLanguage = "ar",
           role = safeRole,
@@ -343,12 +343,70 @@ class HassaRepository(
       val uid = requireUserId()
       require(product.name.trim().length in 1..120) { "اسم المنتج مطلوب" }
       val docRef = db.collection("merchants").document(merchantId).collection("products").document()
-      docRef.set(product.copy(merchantId = merchantId, ownerUid = uid).toCreateMap()).await()
+      docRef.set(
+        product.copy(
+          merchantId = merchantId,
+          ownerUid = uid,
+          name = product.name.trim().take(120),
+          imageUrl = product.imageUrl.trim().take(120_000),
+        ).toCreateMap(),
+      ).await()
       Result.success(docRef.id)
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
       handleFirestoreError(e, OperationType.CREATE, "merchants/$merchantId/products")
+      Result.failure(e)
+    }
+  }
+
+  suspend fun updateProduct(
+    merchantId: String,
+    productId: String,
+    name: String,
+    description: String,
+    priceIqd: Long,
+    stockQty: Long,
+    categoryId: String,
+    imageUrl: String,
+    optionsSummary: String,
+  ): Result<Unit> {
+    return try {
+      requireUserId()
+      require(name.trim().length in 1..120) { "اسم المنتج مطلوب" }
+      db.collection("merchants").document(merchantId).collection("products").document(productId)
+        .update(
+          mapOf(
+            "name" to name.trim().take(120),
+            "description" to description.trim(),
+            "priceIqd" to priceIqd.coerceIn(0L, 100_000_000L),
+            "stockQty" to stockQty.coerceIn(0L, 100_000L),
+            "categoryId" to categoryId,
+            "imageUrl" to imageUrl.trim().take(120_000),
+            "optionsSummary" to optionsSummary.trim(),
+            "updatedAt" to FieldValue.serverTimestamp(),
+          ),
+        ).await()
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, "merchants/$merchantId/products/$productId")
+      Result.failure(e)
+    }
+  }
+
+  suspend fun deleteProduct(merchantId: String, productId: String): Result<Unit> {
+    return try {
+      requireUserId()
+      db.collection("merchants").document(merchantId).collection("products").document(productId)
+        .delete()
+        .await()
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.DELETE, "merchants/$merchantId/products/$productId")
       Result.failure(e)
     }
   }
@@ -451,13 +509,17 @@ class HassaRepository(
     couponCode: String,
     couponDiscountPercent: Int,
     notes: String,
+    customDeliveryFeeIqd: Long? = null,
+    commissionPercentOverride: Double? = null,
+    captainSharePercentOverride: Double? = null,
+    customerDisplayNameOverride: String = "",
   ): Result<String> {
     return try {
       val uid = requireUserId()
       require(items.isNotEmpty()) { "السلة فارغة" }
       require(deliveryAddress.isNotBlank()) { "يرجى تحديد عنوان التوصيل" }
 
-      // Authoritative pricing verification from Firestore product prices
+      // Authoritative pricing verification from Firestore product prices + live zone/platform config
       val verifiedSubtotal = items.sumOf { (product, qty) ->
         product.priceIqd.coerceAtLeast(0L) * qty.coerceAtLeast(1)
       }
@@ -465,22 +527,25 @@ class HassaRepository(
         subtotalIqd = verifiedSubtotal,
         zone = zone,
         couponDiscountPercent = couponDiscountPercent,
-        commissionPercent = merchant.commissionPercent,
+        commissionPercent = commissionPercentOverride ?: merchant.commissionPercent,
+        captainSharePercent = captainSharePercentOverride ?: 80.0,
+        customDeliveryFeeIqd = customDeliveryFeeIqd,
       )
       val summary = items.joinToString(" • ") { (product, qty) -> "${product.name} × $qty" }
       val totalCount = items.sumOf { it.second }.toLong().coerceAtLeast(1L)
+      val safeCustomerName = customerDisplayNameOverride.ifBlank { currentDisplayName() }.trim().take(100).ifBlank { "زبون هسّه" }
 
       val docRef = db.collection("orders").document()
       val order = HassaOrder(
         customerUid = uid,
-        customerName = currentDisplayName(),
+        customerName = safeCustomerName,
         merchantId = merchant.id,
         merchantName = merchant.storeName,
         merchantOwnerUid = merchant.ownerUid,
         zoneId = zone.id,
         categoryId = merchant.categoryId,
-        deliveryAddress = deliveryAddress.trim(),
-        notes = notes.trim(),
+        deliveryAddress = deliveryAddress.trim().take(300),
+        notes = notes.trim().take(400),
         paymentMethod = paymentMethod.name,
         couponCode = couponCode.trim().uppercase(),
         itemsSummary = summary.take(1000),
@@ -580,6 +645,58 @@ class HassaRepository(
     }
   }
 
+  suspend fun cancelOrderByCustomer(orderId: String): Result<Unit> {
+    return try {
+      requireUserId()
+      db.collection("orders").document(orderId).update(
+        mapOf(
+          "status" to OrderStatus.CANCELLED.name,
+          "dispatchOpen" to false,
+          "updatedAt" to FieldValue.serverTimestamp(),
+        ),
+      ).await()
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, "orders/$orderId")
+      Result.failure(e)
+    }
+  }
+
+  suspend fun adminUpdateOrderDispatch(
+    orderId: String,
+    status: OrderStatus,
+    dispatchOpen: Boolean,
+    captainUid: String,
+  ): Result<Unit> {
+    return try {
+      val uid = requireUserId()
+      db.collection("orders").document(orderId).update(
+        mapOf(
+          "status" to status.name,
+          "dispatchOpen" to dispatchOpen,
+          "captainUid" to captainUid.trim(),
+          "updatedAt" to FieldValue.serverTimestamp(),
+        ),
+      ).await()
+      writeAuditLog(
+        actorUid = uid,
+        actorRole = "ADMIN",
+        action = "UPDATE_ORDER_DISPATCH",
+        targetCollection = "orders",
+        targetId = orderId,
+        afterSummary = "${status.labelAr}${if (captainUid.isNotBlank()) " • الكابتن: $captainUid" else ""}",
+      )
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, "orders/$orderId")
+      Result.failure(e)
+    }
+  }
+
   // --- HASSA Custom Requests ---
   fun observeCustomerCustomRequests(uid: String): Flow<List<CustomRequest>> =
     db.collection("custom_requests")
@@ -609,7 +726,12 @@ class HassaRepository(
       docRef.set(
         request.copy(
           customerUid = uid,
-          customerName = currentDisplayName(),
+          customerName = currentDisplayName().take(100),
+          description = request.description.trim().take(1000),
+          photoUrl = request.photoUrl.trim().take(120_000),
+          knownMerchantName = request.knownMerchantName.trim().take(120),
+          dropoffAddress = request.dropoffAddress.trim().take(300),
+          notes = request.notes.trim().take(500),
           status = CustomRequestStatus.SUBMITTED.name,
         ).toCreateMap(),
       ).await()

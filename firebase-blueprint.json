@@ -120,6 +120,7 @@
         "description": { "type": "string" },
         "priceIqd": { "type": "integer" },
         "categoryId": { "type": "string" },
+        "imageUrl": { "type": "string" },
         "optionsSummary": { "type": "string" },
         "stockQty": { "type": "integer" },
         "available": { "type": "boolean" },

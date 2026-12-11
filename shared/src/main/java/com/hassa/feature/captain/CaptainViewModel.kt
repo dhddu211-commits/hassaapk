@@ -78,6 +78,12 @@ class CaptainViewModel(
       repository.observeMySupportTickets(currentUserId)
     }
 
+  @OptIn(ExperimentalCoroutinesApi::class)
+  val platformConfigState: StateFlow<com.hassa.shared.models.PlatformSettings?> = refreshTrigger
+    .flatMapLatest { repository.observePlatformConfig() }
+    .catch { if (it is CancellationException) throw it }
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
   private val _actionMessage = MutableStateFlow<String?>(null)
   val actionMessage: StateFlow<String?> = _actionMessage.asStateFlow()
 

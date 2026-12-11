@@ -82,6 +82,7 @@ import com.hassa.shared.core.NinevehZone
 import com.hassa.shared.core.ThemeModePreference
 import com.hassa.shared.designsystem.BadgeTone
 import com.hassa.shared.designsystem.HassaCard
+import com.hassa.shared.designsystem.HassaLaunchSplashOverlay
 import com.hassa.shared.designsystem.HassaOfflineBanner
 import com.hassa.shared.designsystem.HassaPalette
 import com.hassa.shared.designsystem.HassaPrimaryButton
@@ -91,6 +92,7 @@ import com.hassa.shared.designsystem.HassaTheme
 import com.hassa.shared.designsystem.LocalHassaColors
 import com.hassa.shared.designsystem.ThemePreferencesRepository
 import com.hassa.shared.utilities.HassaNetworkMonitor
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -122,9 +124,14 @@ private fun HassaPortalRoot() {
   val credentialContext = remember(context) { context.findActivity() ?: context }
   val credentialManager = remember(credentialContext) { CredentialManager.create(credentialContext) }
   var isCheckingAuth by remember { mutableStateOf(auth.currentUser == null) }
+  var minSplashActive by remember { mutableStateOf(true) }
   var activeAppTargetName by rememberSaveable { mutableStateOf<String?>(null) }
 
   LaunchedEffect(Unit) {
+    launch {
+      delay(1250L)
+      minSplashActive = false
+    }
     if (auth.currentUser == null) {
       attemptAutoSignIn(
         context = credentialContext,
@@ -154,26 +161,22 @@ private fun HassaPortalRoot() {
   }
 
   HassaTheme(themeMode = themeMode, language = language) {
-    val user = currentUser
-    when {
-      isCheckingAuth && user == null -> {
-        Box(
-          modifier = Modifier.fillMaxSize().background(LocalHassaColors.current.background),
-          contentAlignment = Alignment.Center,
-        ) {
-          CircularProgressIndicator(color = HassaPalette.PrimaryYellow)
+    Box(modifier = Modifier.fillMaxSize()) {
+      val user = currentUser
+      when {
+        isCheckingAuth && user == null -> {
+          Box(modifier = Modifier.fillMaxSize().background(LocalHassaColors.current.background))
         }
-      }
 
-      user == null -> {
-        HassaAuthScreen(
-          appTarget = HassaAppTarget.CUSTOMER,
-          webClientId = webClientId,
-          language = language,
-          onToggleLanguage = toggleLanguage,
-          onAuthSuccess = { isCheckingAuth = false },
-        )
-      }
+        user == null -> {
+          HassaAuthScreen(
+            appTarget = HassaAppTarget.CUSTOMER,
+            webClientId = webClientId,
+            language = language,
+            onToggleLanguage = toggleLanguage,
+            onAuthSuccess = { isCheckingAuth = false },
+          )
+        }
 
       else -> {
         key(user.uid) {
@@ -264,6 +267,13 @@ private fun HassaPortalRoot() {
           }
         }
       }
+      }
+
+      HassaLaunchSplashOverlay(
+        visible = minSplashActive || (isCheckingAuth && user == null),
+        appTarget = HassaAppTarget.CUSTOMER,
+        language = language,
+      )
     }
   }
 }

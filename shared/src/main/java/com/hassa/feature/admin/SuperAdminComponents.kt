@@ -11,10 +11,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.GppGood
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
@@ -32,14 +34,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.hassa.shared.core.ApprovalStatus
 import com.hassa.shared.core.HassaPermission
 import com.hassa.shared.core.HassaPricingEngine
 import com.hassa.shared.core.HassaRbacEngine
 import com.hassa.shared.core.HassaRole
 import com.hassa.shared.core.NinevehZone
+import com.hassa.shared.core.OrderStatus
 import com.hassa.shared.designsystem.BadgeTone
 import com.hassa.shared.designsystem.HassaCard
 import com.hassa.shared.designsystem.HassaDestructiveButton
@@ -50,8 +55,11 @@ import com.hassa.shared.designsystem.HassaStatusBadge
 import com.hassa.shared.designsystem.HassaTextField
 import com.hassa.shared.designsystem.LocalHassaColors
 import com.hassa.shared.models.AdminMember
+import com.hassa.shared.models.CaptainProfile
 import com.hassa.shared.models.CustomRequest
+import com.hassa.shared.models.HassaOrder
 import com.hassa.shared.models.PlatformSettings
+import com.hassa.shared.utilities.HassaAsyncOrDataImage
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -217,7 +225,21 @@ fun QuoteCustomRequestDialog(
     onDismissRequest = onDismiss,
     title = { Text("تسعير الطلب الخاص") },
     text = {
-      Column(verticalArrangement = Arrangement.spacedBy(HassaSpacing.sm)) {
+      Column(
+        modifier = Modifier.verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(HassaSpacing.sm),
+      ) {
+        if (request.photoUrl.isNotBlank()) {
+          HassaAsyncOrDataImage(
+            imageSource = request.photoUrl,
+            contentDescription = request.description,
+            fallbackIcon = Icons.Default.PhotoLibrary,
+            modifier = Modifier
+              .fillMaxWidth()
+              .height(150.dp)
+              .clip(RoundedCornerShape(12.dp)),
+          )
+        }
         Text(request.description, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
         Text("من: ${NinevehZone.fromId(request.pickupZoneId).nameAr} -> إلى: ${request.dropoffAddress}", style = MaterialTheme.typography.bodySmall)
         HassaTextField(
@@ -255,6 +277,104 @@ fun QuoteCustomRequestDialog(
             notes,
           )
         },
+      )
+    },
+    dismissButton = {
+      TextButton(onClick = onDismiss) { Text("إلغاء") }
+    },
+  )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ManageOrderDispatchDialog(
+  order: HassaOrder,
+  captains: List<CaptainProfile>,
+  isBusy: Boolean,
+  onDismiss: () -> Unit,
+  onSave: (status: OrderStatus, dispatchOpen: Boolean, captainUid: String) -> Unit,
+) {
+  var selectedStatus by remember { mutableStateOf(OrderStatus.fromRaw(order.status)) }
+  var dispatchOpen by remember { mutableStateOf(order.dispatchOpen) }
+  var selectedCaptainUid by remember { mutableStateOf(order.captainUid) }
+
+  val approvedCaptains = remember(captains) {
+    captains.filter { it.approvalStatus == ApprovalStatus.APPROVED.name }
+  }
+  val editableStatuses = remember {
+    listOf(
+      OrderStatus.CREATED,
+      OrderStatus.MERCHANT_ACCEPTED,
+      OrderStatus.MERCHANT_PREPARING,
+      OrderStatus.CAPTAIN_ASSIGNED,
+      OrderStatus.CAPTAIN_ON_THE_WAY,
+      OrderStatus.DELIVERED,
+      OrderStatus.CANCELLED,
+    )
+  }
+
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text("إدارة وتوجيه الطلب") },
+    text = {
+      Column(
+        modifier = Modifier.verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(HassaSpacing.sm),
+      ) {
+        Text("${order.merchantName} • ${order.customerName}", fontWeight = FontWeight.Bold)
+        Text("العنوان: ${order.deliveryAddress}", style = MaterialTheme.typography.bodySmall)
+        Text("حالة الطلب", style = MaterialTheme.typography.labelLarge)
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          editableStatuses.forEach { st ->
+            FilterChip(
+              selected = selectedStatus == st,
+              onClick = { selectedStatus = st },
+              label = { Text(st.labelAr) },
+            )
+          }
+        }
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text("متاح في لوحة الكباتن", style = MaterialTheme.typography.bodyMedium)
+          Switch(checked = dispatchOpen, onCheckedChange = { dispatchOpen = it })
+        }
+        Text("تعيين كابتن مباشر (${approvedCaptains.size})", style = MaterialTheme.typography.labelLarge)
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          FilterChip(
+            selected = selectedCaptainUid.isBlank(),
+            onClick = { selectedCaptainUid = "" },
+            label = { Text("بدون تحديد") },
+          )
+          approvedCaptains.forEach { cap ->
+            FilterChip(
+              selected = selectedCaptainUid == cap.uid,
+              onClick = {
+                selectedCaptainUid = cap.uid
+                if (selectedStatus.stepIndex < OrderStatus.CAPTAIN_ASSIGNED.stepIndex) {
+                  selectedStatus = OrderStatus.CAPTAIN_ASSIGNED
+                }
+                dispatchOpen = false
+              },
+              label = { Text("${cap.fullName} (${NinevehZone.fromId(cap.zoneId).nameAr})") },
+            )
+          }
+        }
+      }
+    },
+    confirmButton = {
+      HassaPrimaryButton(
+        text = "حفظ التغييرات",
+        loading = isBusy,
+        onClick = { onSave(selectedStatus, dispatchOpen, selectedCaptainUid) },
       )
     },
     dismissButton = {

@@ -421,3 +421,135 @@ test("Captain GPS consent rule: cannot update lat/lng while offline", async () =
     })
   );
 });
+
+test("Product imageUrl upload/update, CustomRequest photoUrl limits, and Customer early cancellation", async () => {
+  const merchantDb = testEnv.authenticatedContext(MERCHANT_UID).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const superAdminDb = testEnv.authenticatedContext(SUPER_ADMIN_UID, {
+    email: SUPER_ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
+
+  await assertSucceeds(
+    merchantDb.collection("merchants").doc("merch_img").set({
+      ownerUid: MERCHANT_UID,
+      ownerName: "أبو علي",
+      storeName: "سوق القيارة",
+      categoryId: "grocery",
+      zoneId: "qayyarah",
+      address: "القيارة - المركز",
+      phone: "07700001111",
+      openNow: true,
+      approvalStatus: "PENDING",
+      createdAt: pastTs(),
+      updatedAt: pastTs(),
+    })
+  );
+  await assertSucceeds(
+    superAdminDb.collection("merchants").doc("merch_img").update({
+      approvalStatus: "APPROVED",
+      updatedAt: pastTs(1000),
+    })
+  );
+
+  const validImgUri = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/";
+  const oversizedUri = "data:image/jpeg;base64," + "A".repeat(120005);
+
+  await assertSucceeds(
+    merchantDb.collection("merchants").doc("merch_img").collection("products").doc("p_img").set({
+      merchantId: "merch_img",
+      ownerUid: MERCHANT_UID,
+      name: "عسل طبيعي",
+      priceIqd: 18000,
+      categoryId: "grocery",
+      imageUrl: validImgUri,
+      stockQty: 12,
+      available: true,
+      createdAt: pastTs(),
+      updatedAt: pastTs(),
+    })
+  );
+
+  await assertSucceeds(
+    merchantDb.collection("merchants").doc("merch_img").collection("products").doc("p_img").update({
+      imageUrl: validImgUri + "updated",
+      updatedAt: pastTs(500),
+    })
+  );
+
+  await assertFails(
+    merchantDb.collection("merchants").doc("merch_img").collection("products").doc("p_too_big").set({
+      merchantId: "merch_img",
+      ownerUid: MERCHANT_UID,
+      name: "صورة كبيرة",
+      priceIqd: 5000,
+      categoryId: "grocery",
+      imageUrl: oversizedUri,
+      stockQty: 5,
+      available: true,
+      createdAt: pastTs(),
+      updatedAt: pastTs(),
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("orders").doc("ord_cancel").set({
+      customerUid: ALICE_UID,
+      customerName: "علي نينوى",
+      merchantId: "merch_img",
+      merchantName: "سوق القيارة",
+      merchantOwnerUid: MERCHANT_UID,
+      zoneId: "qayyarah",
+      deliveryAddress: "القيارة - قرب الجسر",
+      paymentMethod: "CASH_ON_DELIVERY",
+      itemsSummary: "عسل طبيعي × 1",
+      itemCount: 1,
+      subtotalIqd: 18000,
+      deliveryFeeIqd: 2500,
+      totalIqd: 20500,
+      dispatchOpen: false,
+      status: "CREATED",
+      createdAt: pastTs(),
+      updatedAt: pastTs(),
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("orders").doc("ord_cancel").update({
+      status: "CANCELLED",
+      dispatchOpen: false,
+      updatedAt: pastTs(300),
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("custom_requests").doc("creq_1").set({
+      customerUid: ALICE_UID,
+      customerName: "علي نينوى",
+      description: "فلتر سيارة أصلي",
+      photoUrl: validImgUri,
+      pickupZoneId: "qayyarah",
+      dropoffAddress: "القيارة - الحي العصري",
+      quantity: 1,
+      status: "SUBMITTED",
+      createdAt: pastTs(),
+      updatedAt: pastTs(),
+    })
+  );
+
+  await assertFails(
+    aliceDb.collection("custom_requests").doc("creq_big").set({
+      customerUid: ALICE_UID,
+      customerName: "علي نينوى",
+      description: "طلب بصورة تتجاوز الحد",
+      photoUrl: oversizedUri,
+      pickupZoneId: "qayyarah",
+      dropoffAddress: "القيارة",
+      quantity: 1,
+      status: "SUBMITTED",
+      createdAt: pastTs(),
+      updatedAt: pastTs(),
+    })
+  );
+});
+

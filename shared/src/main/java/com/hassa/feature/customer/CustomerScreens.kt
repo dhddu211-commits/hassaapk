@@ -21,25 +21,31 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddShoppingCart
+import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.Category
-import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DarkMode
-import androidx.compose.material.icons.filled.DeliveryDining
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.filled.Star
@@ -53,6 +59,8 @@ import androidx.compose.material.icons.outlined.ShoppingBag
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FloatingActionButton
@@ -61,7 +69,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -74,6 +81,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -97,6 +105,7 @@ import com.hassa.shared.core.CustomRequestStatus
 import com.hassa.shared.core.HassaCategory
 import com.hassa.shared.core.HassaPricingEngine
 import com.hassa.shared.core.NinevehZone
+import com.hassa.shared.core.OrderPricingBreakdown
 import com.hassa.shared.core.OrderStatus
 import com.hassa.shared.core.PaymentMethod
 import com.hassa.shared.core.ThemeModePreference
@@ -104,10 +113,14 @@ import com.hassa.shared.core.UiState
 import com.hassa.shared.core.formatTicketStatus
 import com.hassa.shared.designsystem.BadgeTone
 import com.hassa.shared.designsystem.HassaAdaptiveScaffold
+import com.hassa.shared.designsystem.HassaAnimatedEntrance
 import com.hassa.shared.designsystem.HassaCard
+import com.hassa.shared.designsystem.HassaDestructiveButton
 import com.hassa.shared.designsystem.HassaEmptyState
 import com.hassa.shared.designsystem.HassaErrorState
+import com.hassa.shared.designsystem.HassaMaintenanceBanner
 import com.hassa.shared.designsystem.HassaNavItem
+import com.hassa.shared.designsystem.HassaOrderTimelineStepper
 import com.hassa.shared.designsystem.HassaPalette
 import com.hassa.shared.designsystem.HassaPrimaryButton
 import com.hassa.shared.designsystem.HassaSearchField
@@ -119,10 +132,15 @@ import com.hassa.shared.designsystem.HassaTextField
 import com.hassa.shared.designsystem.LocalHassaColors
 import com.hassa.shared.models.CustomRequest
 import com.hassa.shared.models.HassaOrder
+import com.hassa.shared.models.MerchantOffer
 import com.hassa.shared.models.MerchantStore
 import com.hassa.shared.models.ProductItem
+import com.hassa.shared.models.SupportTicket
 import com.hassa.shared.models.UserAddress
+import com.hassa.shared.models.ZoneConfig
 import com.hassa.shared.network.HassaRepository
+import com.hassa.shared.utilities.HassaAsyncOrDataImage
+import com.hassa.shared.utilities.HassaImageEncoder
 import com.hassa.shared.utilities.HassaLocationHelper
 import kotlinx.coroutines.launch
 
@@ -155,9 +173,13 @@ fun CustomerAppRoot(
   val customRequestsState by vm.customRequestsState.collectAsStateWithLifecycle()
   val addressesState by vm.addressesState.collectAsStateWithLifecycle()
   val ticketsState by vm.supportTicketsState.collectAsStateWithLifecycle()
+  val activeZones by vm.activeZones.collectAsStateWithLifecycle()
+  val platformConfig by vm.platformConfigState.collectAsStateWithLifecycle()
   val selectedZone by vm.selectedZone.collectAsStateWithLifecycle()
   val selectedCategory by vm.selectedCategory.collectAsStateWithLifecycle()
   val searchQuery by vm.searchQuery.collectAsStateWithLifecycle()
+  val openOnlyFilter by vm.openOnlyFilter.collectAsStateWithLifecycle()
+  val favoritesOnlyFilter by vm.favoritesOnlyFilter.collectAsStateWithLifecycle()
   val favorites by vm.favoriteMerchantIds.collectAsStateWithLifecycle()
   val selectedMerchant by vm.selectedMerchant.collectAsStateWithLifecycle()
   val productsState by vm.selectedMerchantProducts.collectAsStateWithLifecycle()
@@ -167,9 +189,10 @@ fun CustomerAppRoot(
   val isSubmitting by vm.isSubmitting.collectAsStateWithLifecycle()
   val profile by vm.userProfile.collectAsStateWithLifecycle()
 
-  var selectedTab by remember { mutableStateOf("home") }
+  var selectedTab by rememberSaveable { mutableStateOf("home") }
   var showCartSheet by remember { mutableStateOf(false) }
   var trackedOrder by remember { mutableStateOf<HassaOrder?>(null) }
+  var inspectedProduct by remember { mutableStateOf<ProductItem?>(null) }
 
   val snackbarHostState = remember { SnackbarHostState() }
   LaunchedEffect(actionMessage) {
@@ -179,7 +202,9 @@ fun CustomerAppRoot(
     }
   }
 
-  if (selectedMerchant != null) {
+  if (inspectedProduct != null) {
+    BackHandler { inspectedProduct = null }
+  } else if (selectedMerchant != null) {
     BackHandler { vm.openMerchant(null) }
   } else if (trackedOrder != null) {
     BackHandler { trackedOrder = null }
@@ -228,6 +253,9 @@ fun CustomerAppRoot(
           Text(if (isAr) "البوابة" else "Portal", style = MaterialTheme.typography.labelLarge)
         }
       }
+      IconButton(onClick = vm::retry) {
+        Icon(Icons.Default.Refresh, contentDescription = if (isAr) "تحديث" else "Refresh")
+      }
       IconButton(onClick = { showCartSheet = true }, modifier = Modifier.testTag("open_cart_button")) {
         BadgedBox(
           badge = {
@@ -238,7 +266,7 @@ fun CustomerAppRoot(
             }
           },
         ) {
-          Icon(Icons.Default.ShoppingCart, contentDescription = "السلة")
+          Icon(Icons.Default.ShoppingCart, contentDescription = if (isAr) "السلة" else "Cart")
         }
       }
     },
@@ -251,7 +279,7 @@ fun CustomerAppRoot(
           modifier = Modifier.testTag("cart_fab"),
         ) {
           Row(modifier = Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Default.ShoppingCart, contentDescription = "عرض السلة")
+            Icon(Icons.Default.ShoppingCart, contentDescription = if (isAr) "عرض السلة" else "View Cart")
             Spacer(Modifier.width(8.dp))
             Text("${cart.itemCount} • ${HassaPricingEngine.formatIqd(cart.subtotalIqd, isAr)}")
           }
@@ -260,93 +288,144 @@ fun CustomerAppRoot(
     },
     snackbarHost = { SnackbarHost(snackbarHostState) },
   ) { _ ->
-    when {
-      selectedMerchant != null -> {
-        MerchantStorefrontView(
-          merchant = selectedMerchant!!,
-          productsState = productsState,
-          isFavorite = selectedMerchant!!.id in favorites,
-          isAr = isAr,
-          onToggleFavorite = { vm.toggleFavorite(selectedMerchant!!.id) },
-          onAddToCart = { product -> vm.addToCart(selectedMerchant!!, product) },
-        )
-      }
-      trackedOrder != null -> {
-        val liveOrder = (ordersState as? UiState.Success)?.data?.firstOrNull { it.id == trackedOrder!!.id } ?: trackedOrder!!
-        OrderTrackingDetailView(
-          order = liveOrder,
-          isAr = isAr,
-          onRateOrder = { rating, review -> vm.rateOrder(liveOrder.id, rating, review) },
-        )
-      }
-      else -> when (selectedTab) {
-        "home" -> CustomerHomeTab(
-          selectedZone = selectedZone,
-          selectedCategory = selectedCategory,
-          searchQuery = searchQuery,
-          merchantsState = merchantsState,
-          favorites = favorites,
-          isAr = isAr,
-          onSelectZone = vm::selectZone,
-          onSelectCategory = vm::selectCategory,
-          onSearchChange = vm::setSearchQuery,
-          onOpenMerchant = vm::openMerchant,
-          onToggleFavorite = vm::toggleFavorite,
-          onOpenCustomRequest = { selectedTab = "custom" },
-        )
-        "categories" -> CustomerCategoriesTab(
-          selectedCategory = selectedCategory,
-          merchantsState = merchantsState,
-          isAr = isAr,
-          onSelectCategory = vm::selectCategory,
-          onOpenMerchant = vm::openMerchant,
-        )
-        "custom" -> CustomerCustomRequestTab(
-          selectedZone = selectedZone,
-          requestsState = customRequestsState,
-          isSubmitting = isSubmitting,
-          isAr = isAr,
-          onSubmit = { desc, photo, store, zone, address, qty, weight, notes ->
-            vm.submitCustomRequest(desc, photo, store, zone, address, qty, weight, notes) {}
-          },
-          onRespondQuote = vm::respondToQuote,
-        )
-        "orders" -> CustomerOrdersTab(
-          ordersState = ordersState,
-          isAr = isAr,
-          onTrackOrder = { trackedOrder = it },
-          onExploreStores = { selectedTab = "home" },
-        )
-        else -> CustomerAccountTab(
-          profileName = profile?.displayName ?: "",
-          profilePhone = profile?.phone ?: "",
-          selectedZone = selectedZone,
-          addressesState = addressesState,
-          ticketsState = ticketsState,
-          themeMode = themeMode,
-          language = language,
-          onUpdateProfile = vm::updateProfile,
-          onAddAddress = vm::addAddress,
-          onSubmitTicket = vm::submitSupportTicket,
-          onCycleThemeMode = onCycleThemeMode,
-          onToggleLanguage = onToggleLanguage,
-          onSignOut = onSignOut,
-        )
+    Column(modifier = Modifier.fillMaxSize()) {
+      HassaMaintenanceBanner(
+        visible = platformConfig?.serviceEnabled == false,
+        message = platformConfig?.maintenanceMessageAr.orEmpty(),
+      )
+      Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+        when {
+          selectedMerchant != null -> {
+            MerchantStorefrontView(
+              merchant = selectedMerchant!!,
+              productsState = productsState,
+              offers = offers,
+              isFavorite = selectedMerchant!!.id in favorites,
+              isAr = isAr,
+              onToggleFavorite = { vm.toggleFavorite(selectedMerchant!!.id) },
+              onInspectProduct = { inspectedProduct = it },
+              onAddToCart = { product -> vm.addToCart(selectedMerchant!!, product) },
+              onRetry = vm::retry,
+            )
+          }
+          trackedOrder != null -> {
+            val liveOrder = (ordersState as? UiState.Success)?.data?.firstOrNull { it.id == trackedOrder!!.id } ?: trackedOrder!!
+            val allStores = (merchantsState as? UiState.Success)?.data.orEmpty()
+            OrderTrackingDetailView(
+              order = liveOrder,
+              isSubmitting = isSubmitting,
+              isAr = isAr,
+              onCancelOrder = { vm.cancelOrder(liveOrder.id) },
+              onReorder = {
+                vm.openStoreForReorder(liveOrder, allStores) {
+                  trackedOrder = null
+                }
+              },
+              onRateOrder = { rating, review -> vm.rateOrder(liveOrder.id, rating, review) },
+            )
+          }
+          else -> when (selectedTab) {
+            "home" -> CustomerHomeTab(
+              selectedZone = selectedZone,
+              activeZones = activeZones,
+              selectedCategory = selectedCategory,
+              searchQuery = searchQuery,
+              openOnlyFilter = openOnlyFilter,
+              favoritesOnlyFilter = favoritesOnlyFilter,
+              merchantsState = merchantsState,
+              favorites = favorites,
+              isAr = isAr,
+              liveFeeForZone = vm::liveFeeForZone,
+              onSelectZone = vm::selectZone,
+              onSelectCategory = vm::selectCategory,
+              onSearchChange = vm::setSearchQuery,
+              onToggleOpenOnly = vm::toggleOpenOnlyFilter,
+              onToggleFavoritesOnly = vm::toggleFavoritesOnlyFilter,
+              onOpenMerchant = vm::openMerchant,
+              onToggleFavorite = vm::toggleFavorite,
+              onOpenCustomRequest = { selectedTab = "custom" },
+              onRetry = vm::retry,
+            )
+            "categories" -> CustomerCategoriesTab(
+              selectedCategory = selectedCategory,
+              merchantsState = merchantsState,
+              favorites = favorites,
+              isAr = isAr,
+              onSelectCategory = vm::selectCategory,
+              onOpenMerchant = vm::openMerchant,
+              onToggleFavorite = vm::toggleFavorite,
+              onRetry = vm::retry,
+            )
+            "custom" -> CustomerCustomRequestTab(
+              selectedZone = selectedZone,
+              requestsState = customRequestsState,
+              addressesState = addressesState,
+              isSubmitting = isSubmitting,
+              isAr = isAr,
+              onSubmit = { desc, photo, store, zone, address, qty, weight, notes, done ->
+                vm.submitCustomRequest(desc, photo, store, zone, address, qty, weight, notes, done)
+              },
+              onRespondQuote = vm::respondToQuote,
+              onRetry = vm::retry,
+            )
+            "orders" -> CustomerOrdersTab(
+              ordersState = ordersState,
+              isAr = isAr,
+              onTrackOrder = { trackedOrder = it },
+              onExploreStores = { selectedTab = "home" },
+              onRetry = vm::retry,
+            )
+            else -> CustomerAccountTab(
+              profileName = profile?.displayName ?: "",
+              profilePhone = profile?.phone ?: "",
+              selectedZone = selectedZone,
+              addressesState = addressesState,
+              ticketsState = ticketsState,
+              themeMode = themeMode,
+              language = language,
+              onUpdateProfile = vm::updateProfile,
+              onAddAddress = vm::addAddress,
+              onSubmitTicket = vm::submitSupportTicket,
+              onCycleThemeMode = onCycleThemeMode,
+              onToggleLanguage = onToggleLanguage,
+              onSignOut = onSignOut,
+            )
+          }
+        }
       }
     }
   }
 
+  if (inspectedProduct != null && selectedMerchant != null) {
+    ModalBottomSheet(onDismissRequest = { inspectedProduct = null }) {
+      ProductDetailSheet(
+        product = inspectedProduct!!,
+        isAr = isAr,
+        onAddMultiple = { qty ->
+          repeat(qty) {
+            vm.addToCart(selectedMerchant!!, inspectedProduct!!)
+          }
+          inspectedProduct = null
+        },
+      )
+    }
+  }
+
   if (showCartSheet) {
+    val savedAddresses = (addressesState as? UiState.Success)?.data.orEmpty()
     ModalBottomSheet(onDismissRequest = { showCartSheet = false }) {
       CustomerCartCheckoutSheet(
         cart = cart,
         pricing = vm.currentPricingBreakdown(),
         selectedZone = selectedZone,
+        liveDeliveryFeeIqd = vm.liveFeeForZone(selectedZone),
         offers = offers,
+        savedAddresses = savedAddresses,
         isSubmitting = isSubmitting,
         isAr = isAr,
         onUpdateQty = vm::updateCartQty,
         onUpdateFields = vm::updateCartCheckoutFields,
+        onApplySavedAddress = vm::applySavedAddress,
         onApplyCoupon = { code -> vm.applyCoupon(code, offers) },
         onPlaceOrder = {
           vm.placeOrder {
@@ -362,50 +441,69 @@ fun CustomerAppRoot(
 @Composable
 private fun CustomerHomeTab(
   selectedZone: NinevehZone,
+  activeZones: List<ZoneConfig>,
   selectedCategory: HassaCategory?,
   searchQuery: String,
+  openOnlyFilter: Boolean,
+  favoritesOnlyFilter: Boolean,
   merchantsState: UiState<List<MerchantStore>>,
   favorites: Set<String>,
   isAr: Boolean,
+  liveFeeForZone: (NinevehZone) -> Long,
   onSelectZone: (NinevehZone) -> Unit,
   onSelectCategory: (HassaCategory?) -> Unit,
   onSearchChange: (String) -> Unit,
+  onToggleOpenOnly: () -> Unit,
+  onToggleFavoritesOnly: () -> Unit,
   onOpenMerchant: (MerchantStore) -> Unit,
   onToggleFavorite: (String) -> Unit,
   onOpenCustomRequest: () -> Unit,
+  onRetry: () -> Unit,
 ) {
   val colors = LocalHassaColors.current
+  val availableZones = remember(activeZones) {
+    if (activeZones.isEmpty()) {
+      NinevehZone.entries
+    } else {
+      val ids = activeZones.map { it.id }.toSet()
+      NinevehZone.entries.filter { it.id in ids }.ifEmpty { NinevehZone.entries }
+    }
+  }
+
   LazyColumn(
     contentPadding = PaddingValues(HassaSpacing.lg),
     verticalArrangement = Arrangement.spacedBy(HassaSpacing.lg),
     modifier = Modifier.fillMaxSize(),
   ) {
     item {
-      HassaCard(containerColor = colors.navyBanner) {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Column(modifier = Modifier.weight(1f)) {
-            Text(
-              text = if (isAr) "هسّه.. طلبك ببابك!" else "HASSA.. At Your Door!",
-              style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-              color = HassaPalette.PrimaryYellow,
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-              text = if (isAr) "نغطي القيارة، الجدعة، جنوب الموصل والقرى القريبة" else "Serving Al-Qayyarah, Al-Jada'a, South Mosul & nearby villages",
-              style = MaterialTheme.typography.bodySmall,
-              color = HassaPalette.White,
+      HassaAnimatedEntrance(index = 0) {
+        HassaCard(containerColor = colors.navyBanner) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = if (isAr) "هسّه.. طلبك ببابك!" else "HASSA.. At Your Door!",
+                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                color = HassaPalette.PrimaryYellow,
+              )
+              Spacer(Modifier.height(4.dp))
+              Text(
+                text = if (isAr) "نغطي القيارة، الجدعة، جنوب الموصل والقرى القريبة" else "Serving Al-Qayyarah, Al-Jada'a, South Mosul & nearby villages",
+                style = MaterialTheme.typography.bodySmall,
+                color = HassaPalette.White,
+              )
+            }
+            Spacer(Modifier.width(10.dp))
+            Image(
+              painter = painterResource(id = R.drawable.img_hassa_hero),
+              contentDescription = "هسّه نينوى",
+              contentScale = ContentScale.Crop,
+              modifier = Modifier.size(80.dp).clip(RoundedCornerShape(12.dp)),
             )
           }
-          Image(
-            painter = painterResource(id = R.drawable.img_hassa_hero),
-            contentDescription = "هسّه نينوى",
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.size(80.dp).clip(RoundedCornerShape(12.dp)),
-          )
         }
       }
     }
@@ -418,15 +516,16 @@ private fun CustomerHomeTab(
       )
       Spacer(Modifier.height(HassaSpacing.sm))
       LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(NinevehZone.entries) { zone ->
+        items(availableZones, key = { it.id }) { zone ->
           val active = zone == selectedZone
+          val zoneFee = liveFeeForZone(zone)
           FilterChip(
             selected = active,
             onClick = { onSelectZone(zone) },
             label = {
               Text(
-                if (isAr) "${zone.nameAr} (${HassaPricingEngine.formatIqd(zone.defaultFeeIqd, true)})"
-                else zone.nameEn,
+                if (isAr) "${zone.nameAr} (${HassaPricingEngine.formatIqd(zoneFee, true)})"
+                else "${zone.nameEn} (${HassaPricingEngine.formatIqd(zoneFee, false)})",
               )
             },
             leadingIcon = { Icon(Icons.Default.LocationOn, contentDescription = null, modifier = Modifier.size(16.dp)) },
@@ -449,41 +548,62 @@ private fun CustomerHomeTab(
     }
 
     item {
-      HassaCard(onClick = onOpenCustomRequest, containerColor = colors.surface) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-          Image(
-            painter = painterResource(id = R.drawable.img_custom_request),
-            contentDescription = "طلب خاص",
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.size(56.dp).clip(RoundedCornerShape(12.dp)),
-          )
-          Spacer(Modifier.width(HassaSpacing.md))
-          Column(modifier = Modifier.weight(1f)) {
-            Text(
-              text = if (isAr) "ما لكيت غرضك؟ جرّب الطلب الخاص!" else "Need anything else? Custom Request!",
-              style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-              color = colors.textPrimary,
+      HassaAnimatedEntrance(index = 1) {
+        HassaCard(onClick = onOpenCustomRequest, containerColor = colors.surface) {
+          Row(verticalAlignment = Alignment.CenterVertically) {
+            Image(
+              painter = painterResource(id = R.drawable.img_custom_request),
+              contentDescription = "طلب خاص",
+              contentScale = ContentScale.Crop,
+              modifier = Modifier.size(56.dp).clip(RoundedCornerShape(12.dp)),
             )
-            Text(
-              text = if (isAr) "اوصف طلبك مع صورة واستلم عرض السعر من الإدارة" else "Describe your item and receive a quick quote",
-              style = MaterialTheme.typography.bodySmall,
-              color = colors.textSecondary,
-            )
+            Spacer(Modifier.width(HassaSpacing.md))
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = if (isAr) "ما لكيت غرضك؟ جرّب الطلب الخاص!" else "Need anything else? Custom Request!",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = colors.textPrimary,
+              )
+              Text(
+                text = if (isAr) "اوصف طلبك مع صورة واستلم عرض السعر من الإدارة" else "Describe your item and receive a quick quote",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textSecondary,
+              )
+            }
+            HassaStatusBadge(text = "HASSA", tone = BadgeTone.PRIMARY)
           }
-          HassaStatusBadge(text = "HASSA", tone = BadgeTone.PRIMARY)
         }
       }
     }
 
     item {
-      LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(HassaCategory.entries) { cat ->
-          val selected = selectedCategory == cat
-          FilterChip(
-            selected = selected,
-            onClick = { onSelectCategory(cat) },
-            label = { Text(if (isAr) cat.nameAr else cat.nameEn) },
-          )
+      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          item {
+            FilterChip(
+              selected = openOnlyFilter,
+              onClick = onToggleOpenOnly,
+              label = { Text(if (isAr) "مفتوح الآن" else "Open Now") },
+            )
+          }
+          item {
+            FilterChip(
+              selected = favoritesOnlyFilter,
+              onClick = onToggleFavoritesOnly,
+              label = { Text(if (isAr) "المفضلة (${favorites.size})" else "Favorites (${favorites.size})") },
+              leadingIcon = { Icon(Icons.Default.Favorite, contentDescription = null, modifier = Modifier.size(16.dp)) },
+            )
+          }
+        }
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          items(HassaCategory.entries, key = { it.id }) { cat ->
+            val selected = selectedCategory == cat
+            FilterChip(
+              selected = selected,
+              onClick = { onSelectCategory(cat) },
+              label = { Text(if (isAr) cat.nameAr else cat.nameEn) },
+            )
+          }
         }
       }
     }
@@ -494,35 +614,39 @@ private fun CustomerHomeTab(
         HassaErrorState(
           title = if (isAr) "تعذر تحميل المتاجر" else "Unable to load stores",
           message = merchantsState.message,
-          onRetry = {},
+          onRetry = onRetry,
         )
       }
       is UiState.Success -> {
         val filtered = merchantsState.data.filter { store ->
           val catOk = selectedCategory == null || store.categoryId == selectedCategory.id
+          val openOk = !openOnlyFilter || store.openNow
+          val favOk = !favoritesOnlyFilter || store.id in favorites
           val queryOk = searchQuery.isBlank() ||
             store.storeName.contains(searchQuery, ignoreCase = true) ||
             store.description.contains(searchQuery, ignoreCase = true)
-          catOk && queryOk
+          catOk && openOk && favOk && queryOk
         }
         if (filtered.isEmpty()) {
           item {
             HassaEmptyState(
               title = if (isAr) "لا توجد متاجر مطابقة حالياً" else "No matching stores",
-              message = if (isAr) "يمكنك إرسال طلب خاص أو تجربة تصنيف آخر" else "Try another category or submit a Custom Request",
+              message = if (isAr) "يمكنك إرسال طلب خاص أو تعديل الفلاتر الحالية" else "Try another filter or submit a Custom Request",
               ctaText = if (isAr) "إرسال طلب خاص" else "Custom Request",
               onCtaClick = onOpenCustomRequest,
             )
           }
         } else {
-          items(filtered, key = { it.id }) { store ->
-            MerchantRowCard(
-              store = store,
-              isFavorite = store.id in favorites,
-              isAr = isAr,
-              onClick = { onOpenMerchant(store) },
-              onToggleFavorite = { onToggleFavorite(store.id) },
-            )
+          itemsIndexed(filtered, key = { idx, store -> store.id.ifBlank { "store_$idx" } }) { idx, store ->
+            HassaAnimatedEntrance(index = idx) {
+              MerchantRowCard(
+                store = store,
+                isFavorite = store.id in favorites,
+                isAr = isAr,
+                onClick = { onOpenMerchant(store) },
+                onToggleFavorite = { onToggleFavorite(store.id) },
+              )
+            }
           }
         }
       }
@@ -584,7 +708,7 @@ private fun MerchantRowCard(
       IconButton(onClick = onToggleFavorite) {
         Icon(
           imageVector = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-          contentDescription = "مفضلة",
+          contentDescription = if (isAr) "مفضلة" else "Favorite",
           tint = if (isFavorite) colors.error else colors.textSecondary,
         )
       }
@@ -596,10 +720,13 @@ private fun MerchantRowCard(
 private fun MerchantStorefrontView(
   merchant: MerchantStore,
   productsState: UiState<List<ProductItem>>,
+  offers: List<MerchantOffer>,
   isFavorite: Boolean,
   isAr: Boolean,
   onToggleFavorite: () -> Unit,
+  onInspectProduct: (ProductItem) -> Unit,
   onAddToCart: (ProductItem) -> Unit,
+  onRetry: () -> Unit,
 ) {
   val colors = LocalHassaColors.current
   LazyColumn(
@@ -616,23 +743,62 @@ private fun MerchantStorefrontView(
         ) {
           Column(modifier = Modifier.weight(1f)) {
             Text(merchant.storeName, style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold))
-            Text(merchant.address, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
-            Text(merchant.workingHours, style = MaterialTheme.typography.labelSmall, color = colors.secondaryTextAccessible)
+            Text("${merchant.address} • ${NinevehZone.fromId(merchant.zoneId).let { if (isAr) it.nameAr else it.nameEn }}", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+            Spacer(Modifier.height(4.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+              HassaStatusBadge(
+                text = if (merchant.openNow) (if (isAr) "يستقبل الطلبات" else "Accepting Orders") else (if (isAr) "مغلق مؤقتاً" else "Closed"),
+                tone = if (merchant.openNow) BadgeTone.SUCCESS else BadgeTone.NEUTRAL,
+              )
+              Text(merchant.workingHours, style = MaterialTheme.typography.labelSmall, color = colors.secondaryTextAccessible)
+            }
+            if (merchant.description.isNotBlank()) {
+              Spacer(Modifier.height(6.dp))
+              Text(merchant.description, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+            }
           }
           IconButton(onClick = onToggleFavorite) {
             Icon(
               if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-              contentDescription = "مفضلة",
+              contentDescription = if (isAr) "مفضلة" else "Favorite",
               tint = if (isFavorite) colors.error else colors.textSecondary,
             )
           }
         }
       }
     }
+
+    if (offers.isNotEmpty()) {
+      item {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          itemsIndexed(offers, key = { idx, offer -> offer.id.ifBlank { "offer_$idx" } }) { _, offer ->
+            HassaCard(containerColor = HassaPalette.PrimaryYellow.copy(alpha = 0.16f)) {
+              Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Default.LocalOffer, contentDescription = null, tint = colors.secondaryTextAccessible, modifier = Modifier.size(18.dp))
+                Column {
+                  Text("${offer.title} (${offer.code})", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
+                  Text(
+                    if (isAr) "خصم ${offer.discountPercent}% للطلبات فوق ${HassaPricingEngine.formatIqd(offer.minOrderIqd, true)}"
+                    else "${offer.discountPercent}% off over ${HassaPricingEngine.formatIqd(offer.minOrderIqd, false)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.textSecondary,
+                  )
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
     when (productsState) {
       is UiState.Loading -> item { HassaSkeletonList(count = 3) }
       is UiState.Error -> item {
-        HassaErrorState(title = "تعذر تحميل المنتجات", message = productsState.message, onRetry = {})
+        HassaErrorState(
+          title = if (isAr) "تعذر تحميل المنتجات" else "Unable to load products",
+          message = productsState.message,
+          onRetry = onRetry,
+        )
       }
       is UiState.Success -> {
         if (productsState.data.isEmpty()) {
@@ -643,30 +809,60 @@ private fun MerchantStorefrontView(
             )
           }
         } else {
-          items(productsState.data, key = { it.id }) { product ->
-            HassaCard {
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-              ) {
-                Column(modifier = Modifier.weight(1f)) {
-                  Text(product.name, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
-                  if (product.description.isNotBlank()) {
-                    Text(product.description, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+          itemsIndexed(productsState.data, key = { idx, product -> product.id.ifBlank { "cprod_$idx" } }) { idx, product ->
+            HassaAnimatedEntrance(index = idx) {
+              HassaCard(onClick = { onInspectProduct(product) }) {
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  HassaAsyncOrDataImage(
+                    imageSource = product.imageUrl,
+                    contentDescription = product.name,
+                    fallbackIcon = Icons.Default.ShoppingBag,
+                    modifier = Modifier.size(72.dp).clip(RoundedCornerShape(12.dp)),
+                  )
+                  Spacer(Modifier.width(HassaSpacing.md))
+                  Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                      product.name,
+                      style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                    if (product.description.isNotBlank()) {
+                      Text(
+                        product.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                      )
+                    }
+                    if (product.optionsSummary.isNotBlank()) {
+                      Text(
+                        product.optionsSummary,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.info,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                      )
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                      text = HassaPricingEngine.formatIqd(product.priceIqd, isAr),
+                      style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                      color = colors.secondaryTextAccessible,
+                    )
                   }
-                  Spacer(Modifier.height(4.dp))
-                  Text(
-                    text = HassaPricingEngine.formatIqd(product.priceIqd, isAr),
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                    color = colors.secondaryTextAccessible,
+                  Spacer(Modifier.width(8.dp))
+                  HassaPrimaryButton(
+                    text = if (isAr) "أضف" else "Add",
+                    icon = Icons.Default.AddShoppingCart,
+                    enabled = product.stockQty > 0L,
+                    onClick = { onAddToCart(product) },
                   )
                 }
-                HassaPrimaryButton(
-                  text = if (isAr) "أضف" else "Add",
-                  icon = Icons.Default.AddShoppingCart,
-                  onClick = { onAddToCart(product) },
-                )
               }
             }
           }
@@ -677,12 +873,98 @@ private fun MerchantStorefrontView(
 }
 
 @Composable
+private fun ProductDetailSheet(
+  product: ProductItem,
+  isAr: Boolean,
+  onAddMultiple: (Int) -> Unit,
+) {
+  val colors = LocalHassaColors.current
+  var qty by remember(product.id) { mutableIntStateOf(1) }
+
+  Column(
+    modifier = Modifier
+      .fillMaxWidth()
+      .verticalScroll(rememberScrollState())
+      .padding(HassaSpacing.lg),
+    verticalArrangement = Arrangement.spacedBy(HassaSpacing.md),
+  ) {
+    HassaAsyncOrDataImage(
+      imageSource = product.imageUrl,
+      contentDescription = product.name,
+      fallbackIcon = Icons.Default.ShoppingBag,
+      modifier = Modifier
+        .fillMaxWidth()
+        .height(210.dp)
+        .clip(RoundedCornerShape(16.dp)),
+    )
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Text(
+        text = product.name,
+        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+        modifier = Modifier.weight(1f),
+      )
+      HassaStatusBadge(
+        text = if (product.stockQty > 0) (if (isAr) "متوفر (${product.stockQty})" else "In stock (${product.stockQty})") else (if (isAr) "نفذ" else "Out"),
+        tone = if (product.stockQty > 0) BadgeTone.SUCCESS else BadgeTone.ERROR,
+      )
+    }
+    if (product.description.isNotBlank()) {
+      Text(product.description, style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
+    }
+    if (product.optionsSummary.isNotBlank()) {
+      Surface(color = colors.surfaceVariant, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+        Text(
+          text = if (isAr) "الخيارات: ${product.optionsSummary}" else "Options: ${product.optionsSummary}",
+          style = MaterialTheme.typography.bodySmall,
+          modifier = Modifier.padding(10.dp),
+        )
+      }
+    }
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Text(
+        text = HassaPricingEngine.formatIqd(product.priceIqd * qty, isAr),
+        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+        color = colors.secondaryTextAccessible,
+      )
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = { if (qty > 1) qty-- }) {
+          Icon(Icons.Default.Remove, contentDescription = if (isAr) "إنقاص" else "Decrease")
+        }
+        Text("$qty", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+        IconButton(onClick = { if (qty < product.stockQty.coerceAtLeast(1L)) qty++ }) {
+          Icon(Icons.Default.Add, contentDescription = if (isAr) "زيادة" else "Increase")
+        }
+      }
+    }
+    HassaPrimaryButton(
+      text = if (isAr) "إضافة $qty إلى السلة" else "Add $qty to Cart",
+      icon = Icons.Default.AddShoppingCart,
+      enabled = product.stockQty > 0L,
+      modifier = Modifier.fillMaxWidth(),
+      onClick = { onAddMultiple(qty) },
+    )
+    Spacer(Modifier.height(HassaSpacing.md))
+  }
+}
+
+@Composable
 private fun CustomerCategoriesTab(
   selectedCategory: HassaCategory?,
   merchantsState: UiState<List<MerchantStore>>,
+  favorites: Set<String>,
   isAr: Boolean,
   onSelectCategory: (HassaCategory?) -> Unit,
   onOpenMerchant: (MerchantStore) -> Unit,
+  onToggleFavorite: (String) -> Unit,
+  onRetry: () -> Unit,
 ) {
   val colors = LocalHassaColors.current
   LazyColumn(
@@ -696,7 +978,7 @@ private fun CustomerCategoriesTab(
         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
       )
     }
-    items(HassaCategory.entries.chunked(2)) { pair ->
+    itemsIndexed(HassaCategory.entries.chunked(2), key = { idx, _ -> "cat_row_$idx" }) { _, pair ->
       Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(HassaSpacing.md)) {
         pair.forEach { cat ->
           val active = selectedCategory == cat
@@ -717,17 +999,38 @@ private fun CustomerCategoriesTab(
         if (pair.size == 1) Spacer(Modifier.weight(1f))
       }
     }
-    if (selectedCategory != null && merchantsState is UiState.Success) {
-      val list = merchantsState.data.filter { it.categoryId == selectedCategory.id }
-      item { Spacer(Modifier.height(HassaSpacing.sm)) }
-      items(list, key = { it.id }) { store ->
-        MerchantRowCard(
-          store = store,
-          isFavorite = false,
-          isAr = isAr,
-          onClick = { onOpenMerchant(store) },
-          onToggleFavorite = {},
-        )
+    if (selectedCategory != null) {
+      when (merchantsState) {
+        is UiState.Loading -> item { HassaSkeletonList(count = 2) }
+        is UiState.Error -> item {
+          HassaErrorState(
+            title = if (isAr) "تعذر تحميل المتاجر" else "Store load error",
+            message = merchantsState.message,
+            onRetry = onRetry,
+          )
+        }
+        is UiState.Success -> {
+          val list = merchantsState.data.filter { it.categoryId == selectedCategory.id }
+          item { Spacer(Modifier.height(HassaSpacing.sm)) }
+          if (list.isEmpty()) {
+            item {
+              HassaEmptyState(
+                title = if (isAr) "لا توجد متاجر في هذا القسم حالياً" else "No stores in this category yet",
+                message = if (isAr) "يمكنك اختيار تصنيف آخر أو إرسال طلب خاص." else "Try another category or send a custom request.",
+              )
+            }
+          } else {
+            itemsIndexed(list, key = { idx, store -> store.id.ifBlank { "catstore_$idx" } }) { _, store ->
+              MerchantRowCard(
+                store = store,
+                isFavorite = store.id in favorites,
+                isAr = isAr,
+                onClick = { onOpenMerchant(store) },
+                onToggleFavorite = { onToggleFavorite(store.id) },
+              )
+            }
+          }
+        }
       }
     }
   }
@@ -737,11 +1040,15 @@ private fun CustomerCategoriesTab(
 private fun CustomerCustomRequestTab(
   selectedZone: NinevehZone,
   requestsState: UiState<List<CustomRequest>>,
+  addressesState: UiState<List<UserAddress>>,
   isSubmitting: Boolean,
   isAr: Boolean,
-  onSubmit: (String, String, String, NinevehZone, String, Int, Double, String) -> Unit,
+  onSubmit: (String, String, String, NinevehZone, String, Int, Double, String, () -> Unit) -> Unit,
   onRespondQuote: (String, Boolean) -> Unit,
+  onRetry: () -> Unit,
 ) {
+  val context = LocalContext.current
+  val scope = rememberCoroutineScope()
   val colors = LocalHassaColors.current
   var description by remember { mutableStateOf("") }
   var knownMerchant by remember { mutableStateOf("") }
@@ -749,13 +1056,22 @@ private fun CustomerCustomRequestTab(
   var quantityText by remember { mutableStateOf("1") }
   var weightText by remember { mutableStateOf("1.5") }
   var notes by remember { mutableStateOf("") }
-  var pickedPhotoUri by remember { mutableStateOf("") }
+  var encodedPhotoDataUri by remember { mutableStateOf("") }
+  var isEncodingPhoto by remember { mutableStateOf(false) }
 
-  // Zero-permission Android Photo Picker (Play Policy compliant)
+  val savedAddresses = (addressesState as? UiState.Success)?.data.orEmpty()
+
+  // Zero-permission Android Photo Picker (Play Policy compliant) + Base64 JPEG compression for Firestore sync
   val photoPickerLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.PickVisualMedia(),
   ) { uri ->
-    if (uri != null) pickedPhotoUri = uri.toString()
+    if (uri != null) {
+      isEncodingPhoto = true
+      scope.launch {
+        encodedPhotoDataUri = HassaImageEncoder.encodeUriToDataUri(context, uri).orEmpty()
+        isEncodingPhoto = false
+      }
+    }
   }
 
   LazyColumn(
@@ -771,7 +1087,7 @@ private fun CustomerCustomRequestTab(
         )
         Spacer(Modifier.height(4.dp))
         Text(
-          text = "أدخل تفاصيل الغرض وموقع الشراء والتسليم، وسيرسل لك فريق هسّه عرض السعر فوراً.",
+          text = if (isAr) "أدخل تفاصيل الغرض وموقع الشراء والتسليم، وسيرسل لك فريق هسّه عرض السعر فوراً." else "Enter item details and locations for an instant quote.",
           style = MaterialTheme.typography.bodySmall,
           color = colors.textSecondary,
         )
@@ -791,6 +1107,22 @@ private fun CustomerCustomRequestTab(
           placeholder = "مثال: شارع السوق الكبير - القيارة",
         )
         Spacer(Modifier.height(HassaSpacing.md))
+        if (savedAddresses.isNotEmpty()) {
+          Text(if (isAr) "اختر من عناوينك المحفوظة:" else "Saved addresses:", style = MaterialTheme.typography.labelMedium, color = colors.textSecondary)
+          Spacer(Modifier.height(4.dp))
+          LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            itemsIndexed(savedAddresses, key = { idx, addr -> addr.id.ifBlank { "caddr_$idx" } }) { _, addr ->
+              FilterChip(
+                selected = dropoffAddress.contains(addr.areaName, ignoreCase = true) && addr.areaName.isNotBlank(),
+                onClick = {
+                  dropoffAddress = listOf(addr.areaName, addr.streetDetails).filter { it.isNotBlank() }.joinToString(" - ")
+                },
+                label = { Text(addr.label.ifBlank { addr.areaName }) },
+              )
+            }
+          }
+          Spacer(Modifier.height(6.dp))
+        }
         HassaTextField(
           value = dropoffAddress,
           onValueChange = { dropoffAddress = it },
@@ -822,34 +1154,70 @@ private fun CustomerCustomRequestTab(
           singleLine = false,
         )
         Spacer(Modifier.height(HassaSpacing.md))
-        Row(horizontalArrangement = Arrangement.spacedBy(HassaSpacing.sm), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+          horizontalArrangement = Arrangement.spacedBy(HassaSpacing.sm),
+          verticalAlignment = Alignment.CenterVertically,
+          modifier = Modifier.fillMaxWidth(),
+        ) {
           HassaSecondaryButton(
-            text = if (pickedPhotoUri.isBlank()) "إرفاق صورة توضيحية" else "تم اختيار صورة ✓",
+            text = when {
+              isEncodingPhoto -> if (isAr) "جارٍ تجهيز الصورة..." else "Processing..."
+              encodedPhotoDataUri.isBlank() -> if (isAr) "إرفاق صورة توضيحية" else "Attach Photo"
+              else -> if (isAr) "تغيير الصورة ✓" else "Change Photo ✓"
+            },
             icon = Icons.Default.PhotoLibrary,
+            enabled = !isEncodingPhoto,
             onClick = {
               photoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
             },
+            modifier = Modifier.weight(1f),
+          )
+          if (encodedPhotoDataUri.isNotBlank()) {
+            IconButton(onClick = { encodedPhotoDataUri = "" }) {
+              Icon(Icons.Default.Close, contentDescription = if (isAr) "حذف الصورة" else "Remove photo", tint = colors.error)
+            }
+          }
+        }
+        if (isEncodingPhoto) {
+          Spacer(Modifier.height(8.dp))
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+            Text(if (isAr) "يتم ضغط الصورة لرفعها..." else "Compressing photo...", style = MaterialTheme.typography.bodySmall)
+          }
+        } else if (encodedPhotoDataUri.isNotBlank()) {
+          Spacer(Modifier.height(8.dp))
+          HassaAsyncOrDataImage(
+            imageSource = encodedPhotoDataUri,
+            contentDescription = if (isAr) "معاينة الصورة المرفقة" else "Attached photo preview",
+            fallbackIcon = Icons.Default.PhotoLibrary,
+            modifier = Modifier
+              .fillMaxWidth()
+              .height(140.dp)
+              .clip(RoundedCornerShape(12.dp)),
           )
         }
         Spacer(Modifier.height(HassaSpacing.lg))
         HassaPrimaryButton(
-          text = "إرسال الطلب الخاص للإدارة",
+          text = if (isAr) "إرسال الطلب الخاص للإدارة" else "Send Custom Request",
           loading = isSubmitting,
+          enabled = !isEncodingPhoto,
           modifier = Modifier.fillMaxWidth(),
           testTag = "submit_custom_request_button",
           onClick = {
             onSubmit(
               description,
-              pickedPhotoUri,
+              encodedPhotoDataUri,
               knownMerchant,
               selectedZone,
               dropoffAddress,
               quantityText.toIntOrNull() ?: 1,
               weightText.toDoubleOrNull() ?: 1.0,
               notes,
-            )
-            description = ""
-            notes = ""
+            ) {
+              description = ""
+              notes = ""
+              encodedPhotoDataUri = ""
+            }
           },
         )
       }
@@ -864,7 +1232,13 @@ private fun CustomerCustomRequestTab(
 
     when (requestsState) {
       is UiState.Loading -> item { HassaSkeletonList(count = 2) }
-      is UiState.Error -> item { HassaErrorState("خطأ", requestsState.message, {}) }
+      is UiState.Error -> item {
+        HassaErrorState(
+          title = if (isAr) "تعذر تحميل الطلبات الخاصة" else "Unable to load custom requests",
+          message = requestsState.message,
+          onRetry = onRetry,
+        )
+      }
       is UiState.Success -> {
         if (requestsState.data.isEmpty()) {
           item {
@@ -874,36 +1248,51 @@ private fun CustomerCustomRequestTab(
             )
           }
         } else {
-          items(requestsState.data, key = { it.id }) { req ->
+          itemsIndexed(requestsState.data, key = { idx, req -> req.id.ifBlank { "creq_$idx" } }) { idx, req ->
             val st = CustomRequestStatus.fromRaw(req.status)
-            HassaCard {
-              Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(req.description, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), modifier = Modifier.weight(1f))
-                HassaStatusBadge(
-                  text = if (isAr) st.labelAr else st.labelEn,
-                  tone = when (st) {
-                    CustomRequestStatus.QUOTED -> BadgeTone.PRIMARY
-                    CustomRequestStatus.ACCEPTED, CustomRequestStatus.COMPLETED -> BadgeTone.SUCCESS
-                    CustomRequestStatus.REJECTED, CustomRequestStatus.CANCELLED -> BadgeTone.ERROR
-                    else -> BadgeTone.INFO
-                  },
-                )
-              }
-              Spacer(Modifier.height(6.dp))
-              Text("${NinevehZone.fromId(req.pickupZoneId).nameAr} → ${req.dropoffAddress}", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
-              if (req.quotedPriceIqd != null) {
-                Spacer(Modifier.height(8.dp))
-                Text(
-                  text = "عرض السعر: ${HassaPricingEngine.formatIqd(req.quotedPriceIqd, isAr)} + توصيل ${HassaPricingEngine.formatIqd(req.quotedDeliveryFeeIqd ?: 0L, isAr)}",
-                  style = MaterialTheme.typography.labelLarge,
-                  color = colors.secondaryTextAccessible,
-                )
-              }
-              if (st == CustomRequestStatus.QUOTED) {
-                Spacer(Modifier.height(HassaSpacing.md))
-                Row(horizontalArrangement = Arrangement.spacedBy(HassaSpacing.sm)) {
-                  HassaPrimaryButton(text = "قبول السعر", onClick = { onRespondQuote(req.id, true) }, modifier = Modifier.weight(1f))
-                  HassaSecondaryButton(text = "رفض", onClick = { onRespondQuote(req.id, false) }, modifier = Modifier.weight(1f))
+            HassaAnimatedEntrance(index = idx) {
+              HassaCard {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                  if (req.photoUrl.isNotBlank()) {
+                    HassaAsyncOrDataImage(
+                      imageSource = req.photoUrl,
+                      contentDescription = req.description,
+                      fallbackIcon = Icons.Default.PhotoLibrary,
+                      modifier = Modifier.size(52.dp).clip(RoundedCornerShape(10.dp)),
+                    )
+                    Spacer(Modifier.width(10.dp))
+                  }
+                  Text(req.description, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), modifier = Modifier.weight(1f))
+                  Spacer(Modifier.width(6.dp))
+                  HassaStatusBadge(
+                    text = if (isAr) st.labelAr else st.labelEn,
+                    tone = when (st) {
+                      CustomRequestStatus.QUOTED -> BadgeTone.PRIMARY
+                      CustomRequestStatus.ACCEPTED, CustomRequestStatus.COMPLETED -> BadgeTone.SUCCESS
+                      CustomRequestStatus.REJECTED, CustomRequestStatus.CANCELLED -> BadgeTone.ERROR
+                      else -> BadgeTone.INFO
+                    },
+                  )
+                }
+                Spacer(Modifier.height(6.dp))
+                Text("${NinevehZone.fromId(req.pickupZoneId).nameAr} → ${req.dropoffAddress}", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+                if (req.quotedPriceIqd != null) {
+                  Spacer(Modifier.height(8.dp))
+                  Text(
+                    text = "عرض السعر: ${HassaPricingEngine.formatIqd(req.quotedPriceIqd, isAr)} + توصيل ${HassaPricingEngine.formatIqd(req.quotedDeliveryFeeIqd ?: 0L, isAr)}",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = colors.secondaryTextAccessible,
+                  )
+                }
+                if (req.adminNotes.isNotBlank()) {
+                  Text(req.adminNotes, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+                }
+                if (st == CustomRequestStatus.QUOTED) {
+                  Spacer(Modifier.height(HassaSpacing.md))
+                  Row(horizontalArrangement = Arrangement.spacedBy(HassaSpacing.sm)) {
+                    HassaPrimaryButton(text = "قبول السعر", onClick = { onRespondQuote(req.id, true) }, modifier = Modifier.weight(1f))
+                    HassaSecondaryButton(text = "رفض", onClick = { onRespondQuote(req.id, false) }, modifier = Modifier.weight(1f))
+                  }
                 }
               }
             }
@@ -920,11 +1309,17 @@ private fun CustomerOrdersTab(
   isAr: Boolean,
   onTrackOrder: (HassaOrder) -> Unit,
   onExploreStores: () -> Unit,
+  onRetry: () -> Unit,
 ) {
   val colors = LocalHassaColors.current
   when (ordersState) {
     is UiState.Loading -> HassaSkeletonList()
-    is UiState.Error -> HassaErrorState("تعذر تحميل الطلبات", ordersState.message, {})
+    is UiState.Error -> HassaErrorState(
+      title = if (isAr) "تعذر تحميل الطلبات" else "Unable to load orders",
+      message = ordersState.message,
+      onRetry = onRetry,
+      modifier = Modifier.fillMaxSize(),
+    )
     is UiState.Success -> {
       if (ordersState.data.isEmpty()) {
         HassaEmptyState(
@@ -932,6 +1327,7 @@ private fun CustomerOrdersTab(
           message = if (isAr) "اطلب من مطاعم ومتاجر نينوى الآن ليصلك طلبك لبابك!" else "Browse Nineveh stores to place your first order!",
           ctaText = if (isAr) "تصفح المتاجر" else "Browse Stores",
           onCtaClick = onExploreStores,
+          modifier = Modifier.fillMaxSize(),
         )
       } else {
         LazyColumn(
@@ -939,26 +1335,28 @@ private fun CustomerOrdersTab(
           verticalArrangement = Arrangement.spacedBy(HassaSpacing.md),
           modifier = Modifier.fillMaxSize(),
         ) {
-          items(ordersState.data, key = { it.id }) { order ->
+          itemsIndexed(ordersState.data, key = { idx, order -> order.id.ifBlank { "ord_$idx" } }) { idx, order ->
             val st = OrderStatus.fromRaw(order.status)
-            HassaCard(onClick = { onTrackOrder(order) }) {
-              Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(order.merchantName, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
-                HassaStatusBadge(
-                  text = if (isAr) st.labelAr else st.labelEn,
-                  tone = when (st) {
-                    OrderStatus.DELIVERED -> BadgeTone.SUCCESS
-                    OrderStatus.CANCELLED, OrderStatus.REJECTED -> BadgeTone.ERROR
-                    else -> BadgeTone.PRIMARY
-                  },
-                )
-              }
-              Spacer(Modifier.height(6.dp))
-              Text(order.itemsSummary, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary, maxLines = 2)
-              Spacer(Modifier.height(6.dp))
-              Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(HassaPricingEngine.formatIqd(order.totalIqd, isAr), style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = colors.secondaryTextAccessible)
-                Text(if (isAr) "عرض التتبع ←" else "Track →", style = MaterialTheme.typography.labelLarge, color = colors.info)
+            HassaAnimatedEntrance(index = idx) {
+              HassaCard(onClick = { onTrackOrder(order) }) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                  Text(order.merchantName, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                  HassaStatusBadge(
+                    text = if (isAr) st.labelAr else st.labelEn,
+                    tone = when (st) {
+                      OrderStatus.DELIVERED -> BadgeTone.SUCCESS
+                      OrderStatus.CANCELLED, OrderStatus.REJECTED -> BadgeTone.ERROR
+                      else -> BadgeTone.PRIMARY
+                    },
+                  )
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(order.itemsSummary, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary, maxLines = 2)
+                Spacer(Modifier.height(6.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                  Text(HassaPricingEngine.formatIqd(order.totalIqd, isAr), style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = colors.secondaryTextAccessible)
+                  Text(if (isAr) "عرض التتبع ←" else "Track →", style = MaterialTheme.typography.labelLarge, color = colors.info)
+                }
               }
             }
           }
@@ -971,12 +1369,20 @@ private fun CustomerOrdersTab(
 @Composable
 private fun OrderTrackingDetailView(
   order: HassaOrder,
+  isSubmitting: Boolean,
   isAr: Boolean,
+  onCancelOrder: () -> Unit,
+  onReorder: () -> Unit,
   onRateOrder: (Int, String) -> Unit,
 ) {
   val colors = LocalHassaColors.current
   val currentStatus = OrderStatus.fromRaw(order.status)
+  val payment = PaymentMethod.fromRaw(order.paymentMethod)
   var showRateDialog by remember { mutableStateOf(false) }
+  var showCancelConfirm by remember { mutableStateOf(false) }
+
+  val canCancelEarly = currentStatus == OrderStatus.CREATED || currentStatus == OrderStatus.MERCHANT_ACCEPTED
+  val isTerminal = currentStatus in listOf(OrderStatus.DELIVERED, OrderStatus.CANCELLED, OrderStatus.REJECTED)
 
   LazyColumn(
     contentPadding = PaddingValues(HassaSpacing.lg),
@@ -985,11 +1391,32 @@ private fun OrderTrackingDetailView(
   ) {
     item {
       HassaCard {
-        Text(order.merchantName, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold))
-        Spacer(Modifier.height(4.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+          Text(order.merchantName, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold), modifier = Modifier.weight(1f))
+          HassaStatusBadge(
+            text = if (isAr) currentStatus.labelAr else currentStatus.labelEn,
+            tone = when (currentStatus) {
+              OrderStatus.DELIVERED -> BadgeTone.SUCCESS
+              OrderStatus.CANCELLED, OrderStatus.REJECTED -> BadgeTone.ERROR
+              else -> BadgeTone.PRIMARY
+            },
+          )
+        }
+        Spacer(Modifier.height(6.dp))
         Text("${order.itemsSummary} (${order.itemCount})", style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
         Spacer(Modifier.height(8.dp))
-        Text("العنوان: ${order.deliveryAddress}", style = MaterialTheme.typography.bodySmall)
+        Text("العنوان: ${order.deliveryAddress} (${NinevehZone.fromId(order.zoneId).nameAr})", style = MaterialTheme.typography.bodySmall)
+        Text("الدفع: ${if (isAr) payment.labelAr else payment.labelEn}", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+        if (order.notes.isNotBlank()) {
+          Text("ملاحظات: ${order.notes}", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+        }
+        Spacer(Modifier.height(8.dp))
+        HorizontalDivider()
+        Spacer(Modifier.height(8.dp))
+        Text("المنتجات: ${HassaPricingEngine.formatIqd(order.subtotalIqd, isAr)} • التوصيل: ${HassaPricingEngine.formatIqd(order.deliveryFeeIqd, isAr)}", style = MaterialTheme.typography.bodySmall)
+        if (order.discountIqd > 0L) {
+          Text("الخصم: -${HassaPricingEngine.formatIqd(order.discountIqd, isAr)}", style = MaterialTheme.typography.bodySmall, color = colors.success)
+        }
         Text("الإجمالي: ${HassaPricingEngine.formatIqd(order.totalIqd, isAr)}", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = colors.secondaryTextAccessible)
       }
     }
@@ -998,26 +1425,19 @@ private fun OrderTrackingDetailView(
       HassaCard {
         Text("مراحل التوصيل المباشر", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
         Spacer(Modifier.height(HassaSpacing.md))
-        OrderStatus.trackingTimeline().forEach { step ->
-          val reached = currentStatus.stepIndex >= step.stepIndex
-          Row(
-            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            Icon(
-              imageVector = if (reached) Icons.Default.CheckCircle else Icons.Default.DeliveryDining,
-              contentDescription = null,
-              tint = if (reached) colors.success else colors.disabled,
-              modifier = Modifier.size(22.dp),
-            )
-            Spacer(Modifier.width(12.dp))
-            Text(
-              text = if (isAr) step.labelAr else step.labelEn,
-              style = MaterialTheme.typography.bodyMedium.copy(fontWeight = if (step == currentStatus) FontWeight.Bold else FontWeight.Normal),
-              color = if (reached) colors.textPrimary else colors.textSecondary,
-            )
-          }
-        }
+        HassaOrderTimelineStepper(currentStatus = currentStatus, isAr = isAr)
+      }
+    }
+
+    if (canCancelEarly) {
+      item {
+        HassaDestructiveButton(
+          text = if (isAr) "إلغاء الطلب قبل التجهيز" else "Cancel Order",
+          icon = Icons.Default.Cancel,
+          enabled = !isSubmitting,
+          modifier = Modifier.fillMaxWidth(),
+          onClick = { showCancelConfirm = true },
+        )
       }
     }
 
@@ -1031,6 +1451,37 @@ private fun OrderTrackingDetailView(
         )
       }
     }
+
+    if (isTerminal) {
+      item {
+        HassaSecondaryButton(
+          text = if (isAr) "إعادة الطلب من نفس المتجر" else "Reorder from Store",
+          icon = Icons.Default.Replay,
+          modifier = Modifier.fillMaxWidth(),
+          onClick = onReorder,
+        )
+      }
+    }
+  }
+
+  if (showCancelConfirm) {
+    AlertDialog(
+      onDismissRequest = { showCancelConfirm = false },
+      title = { Text(if (isAr) "تأكيد إلغاء الطلب؟" else "Cancel this order?") },
+      text = { Text(if (isAr) "سيتم إلغاء الطلب فوراً وإشعار المتجر." else "This order will be cancelled immediately.") },
+      confirmButton = {
+        HassaDestructiveButton(
+          text = if (isAr) "نعم، إلغاء الطلب" else "Yes, Cancel",
+          onClick = {
+            showCancelConfirm = false
+            onCancelOrder()
+          },
+        )
+      },
+      dismissButton = {
+        TextButton(onClick = { showCancelConfirm = false }) { Text(if (isAr) "تراجع" else "Back") }
+      },
+    )
   }
 
   if (showRateDialog) {
@@ -1072,22 +1523,26 @@ private fun OrderTrackingDetailView(
 @Composable
 private fun CustomerCartCheckoutSheet(
   cart: CustomerCartState,
-  pricing: com.hassa.shared.core.OrderPricingBreakdown,
+  pricing: OrderPricingBreakdown,
   selectedZone: NinevehZone,
-  offers: List<com.hassa.shared.models.MerchantOffer>,
+  liveDeliveryFeeIqd: Long,
+  offers: List<MerchantOffer>,
+  savedAddresses: List<UserAddress>,
   isSubmitting: Boolean,
   isAr: Boolean,
   onUpdateQty: (String, Int) -> Unit,
   onUpdateFields: (String?, String?, PaymentMethod?) -> Unit,
+  onApplySavedAddress: (UserAddress) -> Unit,
   onApplyCoupon: (String) -> Unit,
   onPlaceOrder: () -> Unit,
 ) {
   val colors = LocalHassaColors.current
-  var couponInput by remember { mutableStateOf(cart.couponCode) }
+  var couponInput by remember(cart.couponCode) { mutableStateOf(cart.couponCode) }
 
   Column(
     modifier = Modifier
       .fillMaxWidth()
+      .verticalScroll(rememberScrollState())
       .padding(HassaSpacing.lg),
     verticalArrangement = Arrangement.spacedBy(HassaSpacing.md),
   ) {
@@ -1116,6 +1571,23 @@ private fun CustomerCartCheckoutSheet(
         }
       }
       HorizontalDivider()
+
+      if (offers.isNotEmpty()) {
+        Text(if (isAr) "عروض المتجر المتاحة (اضغط للتطبيق):" else "Available Store Coupons:", style = MaterialTheme.typography.labelMedium, color = colors.secondaryTextAccessible)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          itemsIndexed(offers, key = { idx, offer -> offer.id.ifBlank { "coffer_$idx" } }) { _, offer ->
+            FilterChip(
+              selected = cart.couponCode.equals(offer.code, ignoreCase = true),
+              onClick = {
+                couponInput = offer.code
+                onApplyCoupon(offer.code)
+              },
+              label = { Text("${offer.code} (-${offer.discountPercent}%)") },
+            )
+          }
+        }
+      }
+
       Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         HassaTextField(
           value = couponInput,
@@ -1125,10 +1597,24 @@ private fun CustomerCartCheckoutSheet(
         )
         HassaSecondaryButton(text = "تطبيق", onClick = { onApplyCoupon(couponInput) })
       }
+
+      if (savedAddresses.isNotEmpty()) {
+        Text(if (isAr) "اختيار سريع من عناوينك:" else "Quick Select Address:", style = MaterialTheme.typography.labelMedium, color = colors.textSecondary)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          itemsIndexed(savedAddresses, key = { idx, addr -> addr.id.ifBlank { "saddr_$idx" } }) { _, addr ->
+            FilterChip(
+              selected = cart.deliveryAddress.contains(addr.areaName, ignoreCase = true) && addr.areaName.isNotBlank(),
+              onClick = { onApplySavedAddress(addr) },
+              label = { Text("${addr.label.ifBlank { addr.areaName }} (${NinevehZone.fromId(addr.zoneId).nameAr})") },
+            )
+          }
+        }
+      }
+
       HassaTextField(
         value = cart.deliveryAddress,
         onValueChange = { onUpdateFields(it, null, null) },
-        label = "عنوان التوصيل (${selectedZone.nameAr})",
+        label = "عنوان التوصيل (${selectedZone.nameAr} • توصيل ${HassaPricingEngine.formatIqd(liveDeliveryFeeIqd, isAr)})",
         placeholder = "الحي، أقرب نقطة دالة",
       )
       HassaTextField(
@@ -1137,7 +1623,7 @@ private fun CustomerCartCheckoutSheet(
         label = "تعليمات للكابتن أو المتجر",
       )
       LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(PaymentMethod.entries) { method ->
+        items(PaymentMethod.entries, key = { it.name }) { method ->
           FilterChip(
             selected = cart.paymentMethod == method,
             onClick = { onUpdateFields(null, null, method) },
@@ -1173,7 +1659,7 @@ private fun CustomerAccountTab(
   profilePhone: String,
   selectedZone: NinevehZone,
   addressesState: UiState<List<UserAddress>>,
-  ticketsState: UiState<List<com.hassa.shared.models.SupportTicket>>,
+  ticketsState: UiState<List<SupportTicket>>,
   themeMode: ThemeModePreference,
   language: AppLanguage,
   onUpdateProfile: (String, String, NinevehZone) -> Unit,

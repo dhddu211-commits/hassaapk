@@ -2,6 +2,7 @@ package com.hassa.feature.admin
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -9,11 +10,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Add
@@ -28,7 +31,9 @@ import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.SupportAgent
@@ -56,6 +61,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -83,10 +89,12 @@ import com.hassa.shared.core.formatSettlementStatus
 import com.hassa.shared.core.formatTicketStatus
 import com.hassa.shared.designsystem.BadgeTone
 import com.hassa.shared.designsystem.HassaAdaptiveScaffold
+import com.hassa.shared.designsystem.HassaAnimatedEntrance
 import com.hassa.shared.designsystem.HassaCard
 import com.hassa.shared.designsystem.HassaDestructiveButton
 import com.hassa.shared.designsystem.HassaEmptyState
 import com.hassa.shared.designsystem.HassaErrorState
+import com.hassa.shared.designsystem.HassaMaintenanceBanner
 import com.hassa.shared.designsystem.HassaNavItem
 import com.hassa.shared.designsystem.HassaPalette
 import com.hassa.shared.designsystem.HassaPrimaryButton
@@ -99,9 +107,11 @@ import com.hassa.shared.designsystem.HassaTextField
 import com.hassa.shared.designsystem.LocalHassaColors
 import com.hassa.shared.models.AdminMember
 import com.hassa.shared.models.CustomRequest
+import com.hassa.shared.models.HassaOrder
 import com.hassa.shared.models.SupportTicket
 import com.hassa.shared.models.ZoneConfig
 import com.hassa.shared.network.HassaRepository
+import com.hassa.shared.utilities.HassaAsyncOrDataImage
 
 @Composable
 fun AdminAppRoot(
@@ -150,6 +160,7 @@ fun AdminAppRoot(
   var editingZonePair by remember { mutableStateOf<Pair<NinevehZone?, ZoneConfig?>?>(null) }
   var showCreateSettlement by remember { mutableStateOf(false) }
   var resolvingTicket by remember { mutableStateOf<SupportTicket?>(null) }
+  var managingOrder by remember { mutableStateOf<HassaOrder?>(null) }
 
   val snackbarHostState = remember { SnackbarHostState() }
   LaunchedEffect(actionMessage) {
@@ -186,6 +197,9 @@ fun AdminAppRoot(
     onBackClick = onSwitchPortal,
     snackbarHost = { SnackbarHost(snackbarHostState) },
     topBarActions = {
+      IconButton(onClick = vm::retry) {
+        Icon(Icons.Default.Refresh, contentDescription = if (isAr) "تحديث" else "Refresh")
+      }
       IconButton(onClick = onCycleThemeMode) {
         Icon(Icons.Default.DarkMode, contentDescription = themeMode.label(isAr))
       }
@@ -543,18 +557,26 @@ fun AdminAppRoot(
                   if (orders.isEmpty()) {
                     item { HassaEmptyState(title = "لا توجد طلبات مسجلة", message = "ستظهر جميع طلبات نينوى هنا فور إنشائها.") }
                   } else {
-                    itemsIndexed(orders, key = { idx, order -> order.id.ifBlank { "ord_$idx" } }) { _, order ->
-                      HassaCard(modifier = Modifier.fillMaxWidth()) {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                          Text(order.merchantName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                          HassaStatusBadge(text = OrderStatus.fromRaw(order.status).labelAr, tone = BadgeTone.INFO)
+                    itemsIndexed(orders, key = { idx, order -> order.id.ifBlank { "ord_$idx" } }) { idx, order ->
+                      HassaAnimatedEntrance(index = idx) {
+                        HassaCard(modifier = Modifier.fillMaxWidth()) {
+                          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(order.merchantName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            HassaStatusBadge(text = OrderStatus.fromRaw(order.status).labelAr, tone = BadgeTone.INFO)
+                          }
+                          Text("الزبون: ${order.customerName} | ${NinevehZone.fromId(order.zoneId).nameAr}", style = MaterialTheme.typography.bodySmall)
+                          Text(order.itemsSummary, style = MaterialTheme.typography.bodySmall, color = LocalHassaColors.current.textSecondary)
+                          Text(
+                            text = "الإجمالي: ${HassaPricingEngine.formatIqd(order.totalIqd)} (عمولة: ${HassaPricingEngine.formatIqd(order.commissionIqd)})",
+                            style = MaterialTheme.typography.labelLarge,
+                          )
+                          Spacer(Modifier.height(8.dp))
+                          HassaSecondaryButton(
+                            text = "إدارة التوصيل وتعيين كابتن",
+                            icon = Icons.Default.DeliveryDining,
+                            onClick = { managingOrder = order },
+                          )
                         }
-                        Text("الزبون: ${order.customerName} | ${NinevehZone.fromId(order.zoneId).nameAr}", style = MaterialTheme.typography.bodySmall)
-                        Text(order.itemsSummary, style = MaterialTheme.typography.bodySmall, color = LocalHassaColors.current.textSecondary)
-                        Text(
-                          text = "الإجمالي: ${HassaPricingEngine.formatIqd(order.totalIqd)} (عمولة: ${HassaPricingEngine.formatIqd(order.commissionIqd)})",
-                          style = MaterialTheme.typography.labelLarge,
-                        )
                       }
                     }
                   }
@@ -571,28 +593,40 @@ fun AdminAppRoot(
                   if (requests.isEmpty()) {
                     item { HassaEmptyState(title = "لا توجد طلبات خاصة", message = "ستظهر طلبات الزبائن التي تحتاج تسعيراً هنا.") }
                   } else {
-                    itemsIndexed(requests, key = { idx, req -> req.id.ifBlank { "creq_$idx" } }) { _, req ->
-                      HassaCard(modifier = Modifier.fillMaxWidth()) {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                          Text(req.customerName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                          HassaStatusBadge(text = CustomRequestStatus.fromRaw(req.status).labelAr, tone = BadgeTone.WARNING)
-                        }
-                        Text(req.description, style = MaterialTheme.typography.bodyMedium)
-                        Text("التسليم: ${NinevehZone.fromId(req.pickupZoneId).nameAr} • ${req.dropoffAddress}", style = MaterialTheme.typography.bodySmall)
-                        if (req.quotedPriceIqd != null) {
-                          Text(
-                            text = "التسعيرة المرسلة: ${HassaPricingEngine.formatIqd(req.quotedPriceIqd + (req.quotedDeliveryFeeIqd ?: 0L))}",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = LocalHassaColors.current.secondaryTextAccessible,
-                          )
-                        }
-                        if (req.status == CustomRequestStatus.SUBMITTED.name || req.status == CustomRequestStatus.QUOTED.name) {
-                          Spacer(Modifier.height(8.dp))
-                          HassaPrimaryButton(
-                            text = if (req.status == CustomRequestStatus.SUBMITTED.name) "تسعير وإرسال للزبون" else "تعديل التسعيرة",
-                            onClick = { quotingRequest = req },
-                            testTag = "quote_request_${req.id}",
-                          )
+                    itemsIndexed(requests, key = { idx, req -> req.id.ifBlank { "creq_$idx" } }) { idx, req ->
+                      HassaAnimatedEntrance(index = idx) {
+                        HassaCard(modifier = Modifier.fillMaxWidth()) {
+                          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            if (req.photoUrl.isNotBlank()) {
+                              HassaAsyncOrDataImage(
+                                imageSource = req.photoUrl,
+                                contentDescription = req.description,
+                                fallbackIcon = Icons.Default.PhotoLibrary,
+                                modifier = Modifier.size(54.dp).clip(RoundedCornerShape(10.dp)),
+                              )
+                              Spacer(Modifier.width(10.dp))
+                            }
+                            Text(req.customerName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                            HassaStatusBadge(text = CustomRequestStatus.fromRaw(req.status).labelAr, tone = BadgeTone.WARNING)
+                          }
+                          Spacer(Modifier.height(4.dp))
+                          Text(req.description, style = MaterialTheme.typography.bodyMedium)
+                          Text("التسليم: ${NinevehZone.fromId(req.pickupZoneId).nameAr} • ${req.dropoffAddress}", style = MaterialTheme.typography.bodySmall)
+                          if (req.quotedPriceIqd != null) {
+                            Text(
+                              text = "التسعيرة المرسلة: ${HassaPricingEngine.formatIqd(req.quotedPriceIqd + (req.quotedDeliveryFeeIqd ?: 0L))}",
+                              style = MaterialTheme.typography.labelLarge,
+                              color = LocalHassaColors.current.secondaryTextAccessible,
+                            )
+                          }
+                          if (req.status == CustomRequestStatus.SUBMITTED.name || req.status == CustomRequestStatus.QUOTED.name) {
+                            Spacer(Modifier.height(8.dp))
+                            HassaPrimaryButton(
+                              text = if (req.status == CustomRequestStatus.SUBMITTED.name) "تسعير وإرسال للزبون" else "تعديل التسعيرة",
+                              onClick = { quotingRequest = req },
+                              testTag = "quote_request_${req.id}",
+                            )
+                          }
                         }
                       }
                     }
@@ -1026,6 +1060,20 @@ fun AdminAppRoot(
       onCreate = { uid, name, role, zone, gross, comm, notes ->
         vm.createSettlement(uid, name, role, zone, gross, comm, notes)
         showCreateSettlement = false
+      },
+    )
+  }
+
+  managingOrder?.let { ord ->
+    val allCaptains = (captainsState as? UiState.Success)?.data.orEmpty()
+    ManageOrderDispatchDialog(
+      order = ord,
+      captains = allCaptains,
+      isBusy = isBusy,
+      onDismiss = { managingOrder = null },
+      onSave = { st, open, capUid ->
+        vm.updateOrderDispatch(ord.id, st, open, capUid)
+        managingOrder = null
       },
     )
   }

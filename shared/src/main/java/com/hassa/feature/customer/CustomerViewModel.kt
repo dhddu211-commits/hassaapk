@@ -16,6 +16,7 @@ import com.hassa.shared.models.CustomRequest
 import com.hassa.shared.models.HassaOrder
 import com.hassa.shared.models.MerchantOffer
 import com.hassa.shared.models.MerchantStore
+import com.hassa.shared.models.PlatformSettings
 import com.hassa.shared.models.ProductItem
 import com.hassa.shared.models.SupportTicket
 import com.hassa.shared.models.UserAccount
@@ -30,6 +31,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -55,8 +57,17 @@ class CustomerViewModel(
   private val currentUserId: String,
 ) : ViewModel() {
 
-  private fun <T> Flow<T>.toUiStateFlow(tag: String, fallback: String): StateFlow<UiState<T>> =
-    map<T, UiState<T>> { UiState.Success(it) }
+  private val refreshTrigger = MutableStateFlow(0)
+
+  @OptIn(ExperimentalCoroutinesApi::class)
+  private fun <T> observeWithRetry(
+    tag: String,
+    fallback: String,
+    source: () -> Flow<T>,
+  ): StateFlow<UiState<T>> =
+    refreshTrigger
+      .flatMapLatest { source() }
+      .map<T, UiState<T>> { UiState.Success(it) }
       .catch { error ->
         val firestoreError = generateSequence(error) { it.cause }
           .filterIsInstance<FirebaseFirestoreException>()
@@ -67,33 +78,48 @@ class CustomerViewModel(
       }
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
-  val userProfile: StateFlow<UserAccount?> = repository.observeUserProfile(currentUserId)
+  @OptIn(ExperimentalCoroutinesApi::class)
+  val userProfile: StateFlow<UserAccount?> = refreshTrigger
+    .flatMapLatest { repository.observeUserProfile(currentUserId) }
     .catch { if (it is CancellationException) throw it }
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
 
-  val activeZones: StateFlow<List<ZoneConfig>> = repository.observeActiveZones()
+  @OptIn(ExperimentalCoroutinesApi::class)
+  val activeZones: StateFlow<List<ZoneConfig>> = refreshTrigger
+    .flatMapLatest { repository.observeActiveZones() }
     .catch { if (it is CancellationException) throw it }
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
+  @OptIn(ExperimentalCoroutinesApi::class)
+  val platformConfigState: StateFlow<PlatformSettings?> = refreshTrigger
+    .flatMapLatest { repository.observePlatformConfig() }
+    .catch { if (it is CancellationException) throw it }
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
   val merchantsState: StateFlow<UiState<List<MerchantStore>>> =
-    repository.observeApprovedMerchants()
-      .toUiStateFlow("merchants", "تعذر تحميل قائمة المتاجر")
+    observeWithRetry("merchants", "تعذر تحميل قائمة المتاجر") {
+      repository.observeApprovedMerchants()
+    }
 
   val ordersState: StateFlow<UiState<List<HassaOrder>>> =
-    repository.observeCustomerOrders(currentUserId)
-      .toUiStateFlow("orders", "تعذر تحميل طلباتك")
+    observeWithRetry("orders", "تعذر تحميل طلباتك") {
+      repository.observeCustomerOrders(currentUserId)
+    }
 
   val customRequestsState: StateFlow<UiState<List<CustomRequest>>> =
-    repository.observeCustomerCustomRequests(currentUserId)
-      .toUiStateFlow("custom_requests", "تعذر تحميل الطلبات الخاصة")
+    observeWithRetry("custom_requests", "تعذر تحميل الطلبات الخاصة") {
+      repository.observeCustomerCustomRequests(currentUserId)
+    }
 
   val addressesState: StateFlow<UiState<List<UserAddress>>> =
-    repository.observeUserAddresses(currentUserId)
-      .toUiStateFlow("addresses", "تعذر تحميل العناوين")
+    observeWithRetry("addresses", "تعذر تحميل العناوين") {
+      repository.observeUserAddresses(currentUserId)
+    }
 
   val supportTicketsState: StateFlow<UiState<List<SupportTicket>>> =
-    repository.observeMySupportTickets(currentUserId)
-      .toUiStateFlow("tickets", "تعذر تحميل تذاكر الدعم")
+    observeWithRetry("tickets", "تعذر تحميل تذاكر الدعم") {
+      repository.observeMySupportTickets(currentUserId)
+    }
 
   private val _selectedZone = MutableStateFlow(NinevehZone.QAYYARAH)
   val selectedZone: StateFlow<NinevehZone> = _selectedZone.asStateFlow()
@@ -104,6 +130,12 @@ class CustomerViewModel(
   private val _searchQuery = MutableStateFlow("")
   val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
+  private val _openOnlyFilter = MutableStateFlow(false)
+  val openOnlyFilter: StateFlow<Boolean> = _openOnlyFilter.asStateFlow()
+
+  private val _favoritesOnlyFilter = MutableStateFlow(false)
+  val favoritesOnlyFilter: StateFlow<Boolean> = _favoritesOnlyFilter.asStateFlow()
+
   private val _favoriteMerchantIds = MutableStateFlow<Set<String>>(emptySet())
   val favoriteMerchantIds: StateFlow<Set<String>> = _favoriteMerchantIds.asStateFlow()
 
@@ -111,24 +143,37 @@ class CustomerViewModel(
   val selectedMerchant: StateFlow<MerchantStore?> = _selectedMerchant.asStateFlow()
 
   @OptIn(ExperimentalCoroutinesApi::class)
-  val selectedMerchantProducts: StateFlow<UiState<List<ProductItem>>> = _selectedMerchant
-    .flatMapLatest { merchant ->
-      if (merchant == null) flowOf(emptyList())
-      else repository.observeAvailableProducts(merchant.id)
-    }
-    .toUiStateFlow("products", "تعذر تحميل منتجات المتجر")
-
-  @OptIn(ExperimentalCoroutinesApi::class)
-  val selectedMerchantOffers: StateFlow<List<MerchantOffer>> = _selectedMerchant
-    .flatMapLatest { merchant ->
-      if (merchant == null) flowOf(emptyList())
-      else repository.observeActiveOffers(merchant.id)
-    }
-    .catch { if (it is CancellationException) throw it }
-    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+  val selectedMerchantProducts: StateFlow<UiState<List<ProductItem>>> =
+    combine(_selectedMerchant, refreshTrigger) { merchant, _ -> merchant }
+      .flatMapLatest { merchant ->
+        if (merchant == null) flowOf(emptyList())
+        else repository.observeAvailableProducts(merchant.id)
+      }
+      .map<List<ProductItem>, UiState<List<ProductItem>>> { UiState.Success(it) }
+      .catch { error ->
+        val firestoreError = generateSequence(error) { it.cause }
+          .filterIsInstance<FirebaseFirestoreException>()
+          .firstOrNull()
+        if (firestoreError == null && error is CancellationException) throw error
+        Log.w("CustomerVM", "products stream error", firestoreError ?: error)
+        emit(UiState.Error(error.unwrapFirestoreMessage("تعذر تحميل منتجات المتجر")))
+      }
+      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
   private val _cart = MutableStateFlow(CustomerCartState())
   val cart: StateFlow<CustomerCartState> = _cart.asStateFlow()
+
+  @OptIn(ExperimentalCoroutinesApi::class)
+  val selectedMerchantOffers: StateFlow<List<MerchantOffer>> =
+    combine(_selectedMerchant, _cart, refreshTrigger) { selected, cartState, _ ->
+      (cartState.merchant ?: selected)?.id
+    }
+      .flatMapLatest { merchantId ->
+        if (merchantId.isNullOrBlank()) flowOf(emptyList())
+        else repository.observeActiveOffers(merchantId)
+      }
+      .catch { if (it is CancellationException) throw it }
+      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
   private val _actionMessage = MutableStateFlow<String?>(null)
   val actionMessage: StateFlow<String?> = _actionMessage.asStateFlow()
@@ -142,6 +187,10 @@ class CustomerViewModel(
     }
   }
 
+  fun retry() {
+    refreshTrigger.value += 1
+  }
+
   fun selectZone(zone: NinevehZone) {
     _selectedZone.value = zone
   }
@@ -152,6 +201,14 @@ class CustomerViewModel(
 
   fun setSearchQuery(query: String) {
     _searchQuery.value = query
+  }
+
+  fun toggleOpenOnlyFilter() {
+    _openOnlyFilter.update { !it }
+  }
+
+  fun toggleFavoritesOnlyFilter() {
+    _favoritesOnlyFilter.update { !it }
   }
 
   fun toggleFavorite(merchantId: String) {
@@ -168,16 +225,27 @@ class CustomerViewModel(
     _actionMessage.value = null
   }
 
+  fun liveFeeForZone(zone: NinevehZone): Long {
+    val live = activeZones.value.firstOrNull { it.id == zone.id }
+    return live?.deliveryFeeIqd ?: zone.defaultFeeIqd
+  }
+
   fun addToCart(merchant: MerchantStore, product: ProductItem) {
     _cart.update { current ->
-      val baseItems = if (current.merchant?.id == merchant.id) current.items else emptyList()
+      val switchedMerchant = current.merchant != null && current.merchant.id != merchant.id
+      val baseItems = if (switchedMerchant) emptyList() else current.items
       val existing = baseItems.firstOrNull { it.product.id == product.id }
       val nextItems = if (existing != null) {
         baseItems.map { if (it.product.id == product.id) it.copy(quantity = it.quantity + 1) else it }
       } else {
         baseItems + CartItem(product = product, quantity = 1)
       }
-      current.copy(merchant = merchant, items = nextItems)
+      current.copy(
+        merchant = merchant,
+        items = nextItems,
+        couponCode = if (switchedMerchant) "" else current.couponCode,
+        couponPercent = if (switchedMerchant) 0 else current.couponPercent,
+      )
     }
     _actionMessage.value = "تمت إضافة ${product.name} إلى السلة"
   }
@@ -193,6 +261,8 @@ class CustomerViewModel(
       current.copy(
         merchant = if (updated.isEmpty()) null else current.merchant,
         items = updated,
+        couponCode = if (updated.isEmpty()) "" else current.couponCode,
+        couponPercent = if (updated.isEmpty()) 0 else current.couponPercent,
       )
     }
   }
@@ -209,6 +279,25 @@ class CustomerViewModel(
         paymentMethod = paymentMethod ?: it.paymentMethod,
       )
     }
+  }
+
+  fun applySavedAddress(address: UserAddress) {
+    val zone = NinevehZone.fromId(address.zoneId)
+    _selectedZone.value = zone
+    val formatted = buildString {
+      append(address.areaName.trim())
+      if (address.streetDetails.isNotBlank()) {
+        append(" - ")
+        append(address.streetDetails.trim())
+      }
+      if (address.landmark.isNotBlank()) {
+        append(" (")
+        append(address.landmark.trim())
+        append(")")
+      }
+    }
+    _cart.update { it.copy(deliveryAddress = formatted) }
+    _actionMessage.value = "تم اختيار عنوان (${address.label})"
   }
 
   fun applyCoupon(code: String, offers: List<MerchantOffer>) {
@@ -229,30 +318,50 @@ class CustomerViewModel(
 
   fun currentPricingBreakdown(): OrderPricingBreakdown {
     val c = _cart.value
+    val zone = _selectedZone.value
+    val liveFee = liveFeeForZone(zone)
+    val platform = platformConfigState.value
+    val comm = c.merchant?.commissionPercent ?: platform?.defaultCommissionPercent ?: 12.0
+    val captainShare = platform?.captainSharePercent ?: 80.0
     return HassaPricingEngine.calculateOrderPricing(
       subtotalIqd = c.subtotalIqd,
-      zone = _selectedZone.value,
+      zone = zone,
       couponDiscountPercent = c.couponPercent,
-      commissionPercent = c.merchant?.commissionPercent ?: 12.0,
+      commissionPercent = comm,
+      captainSharePercent = captainShare,
+      customDeliveryFeeIqd = liveFee,
     )
   }
 
   fun placeOrder(onSuccess: () -> Unit) {
+    if (platformConfigState.value?.serviceEnabled == false) {
+      _actionMessage.value = platformConfigState.value?.maintenanceMessageAr?.ifBlank { null }
+        ?: "الخدمة متوقفة مؤقتاً للصيانة"
+      return
+    }
     val c = _cart.value
     val merchant = c.merchant ?: return
     if (c.items.isEmpty()) return
-    val address = c.deliveryAddress.ifBlank { "${_selectedZone.value.nameAr} - العنوان الافتراضي" }
+    val zone = _selectedZone.value
+    val address = c.deliveryAddress.ifBlank { "${zone.nameAr} - العنوان الافتراضي" }
+    val liveFee = liveFeeForZone(zone)
+    val platform = platformConfigState.value
+    val profileName = userProfile.value?.displayName.orEmpty()
     viewModelScope.launch {
       _isSubmitting.value = true
       val result = repository.placeOrder(
         merchant = merchant,
         items = c.items.map { it.product to it.quantity },
-        zone = _selectedZone.value,
+        zone = zone,
         deliveryAddress = address,
         paymentMethod = c.paymentMethod,
         couponCode = c.couponCode,
         couponDiscountPercent = c.couponPercent,
         notes = c.notes,
+        customDeliveryFeeIqd = liveFee,
+        commissionPercentOverride = merchant.commissionPercent.takeIf { it > 0.0 } ?: platform?.defaultCommissionPercent,
+        captainSharePercentOverride = platform?.captainSharePercent,
+        customerDisplayNameOverride = profileName,
       )
       _isSubmitting.value = false
       result.onSuccess {
@@ -260,14 +369,36 @@ class CustomerViewModel(
         _actionMessage.value = "تم إرسال طلبك بنجاح! يمكنك متابعة التتبع المباشر"
         onSuccess()
       }.onFailure { err ->
-        _actionMessage.value = err.localizedMessage ?: "تعذر إتمام الطلب"
+        _actionMessage.value = err.unwrapFirestoreMessage("تعذر إتمام الطلب")
       }
     }
   }
 
+  fun cancelOrder(orderId: String) {
+    viewModelScope.launch {
+      _isSubmitting.value = true
+      repository.cancelOrderByCustomer(orderId)
+        .onSuccess { _actionMessage.value = "تم إلغاء الطلب بنجاح" }
+        .onFailure { _actionMessage.value = it.unwrapFirestoreMessage("تعذر إلغاء الطلب") }
+      _isSubmitting.value = false
+    }
+  }
+
+  fun openStoreForReorder(order: HassaOrder, merchants: List<MerchantStore>, onOpened: () -> Unit) {
+    val store = merchants.firstOrNull { it.id == order.merchantId }
+    if (store == null) {
+      _actionMessage.value = "المتجر غير متاح حالياً"
+      return
+    }
+    _selectedZone.value = NinevehZone.fromId(order.zoneId)
+    _cart.update { it.copy(deliveryAddress = order.deliveryAddress) }
+    _selectedMerchant.value = store
+    onOpened()
+  }
+
   fun submitCustomRequest(
     description: String,
-    photoUriString: String,
+    photoDataUriOrUrl: String,
     knownMerchant: String,
     pickupZone: NinevehZone,
     dropoffAddress: String,
@@ -281,7 +412,7 @@ class CustomerViewModel(
       val result = repository.submitCustomRequest(
         CustomRequest(
           description = description,
-          photoUrl = photoUriString,
+          photoUrl = photoDataUriOrUrl,
           knownMerchantName = knownMerchant,
           pickupZoneId = pickupZone.id,
           dropoffAddress = dropoffAddress,
@@ -295,7 +426,7 @@ class CustomerViewModel(
         _actionMessage.value = "تم إرسال طلبك الخاص للإدارة لتقديم عرض السعر"
         onSuccess()
       }.onFailure { err ->
-        _actionMessage.value = err.localizedMessage ?: "تعذر إرسال الطلب الخاص"
+        _actionMessage.value = err.unwrapFirestoreMessage("تعذر إرسال الطلب الخاص")
       }
     }
   }
@@ -306,7 +437,7 @@ class CustomerViewModel(
         .onSuccess {
           _actionMessage.value = if (accept) "تم قبول عرض السعر وبدء التنفيذ" else "تم رفض عرض السعر"
         }
-        .onFailure { _actionMessage.value = it.localizedMessage ?: "تعذر تحديث الحالة" }
+        .onFailure { _actionMessage.value = it.unwrapFirestoreMessage("تعذر تحديث الحالة") }
     }
   }
 
@@ -326,7 +457,7 @@ class CustomerViewModel(
         _cart.update { it.copy(deliveryAddress = "$areaName - $streetDetails") }
         _actionMessage.value = "تم حفظ العنوان بنجاح"
       }.onFailure {
-        _actionMessage.value = it.localizedMessage ?: "تعذر حفظ العنوان"
+        _actionMessage.value = it.unwrapFirestoreMessage("تعذر حفظ العنوان")
       }
     }
   }
@@ -335,7 +466,7 @@ class CustomerViewModel(
     viewModelScope.launch {
       repository.rateDeliveredOrder(orderId, rating, reviewText)
         .onSuccess { _actionMessage.value = "شكراً لتقييمك!" }
-        .onFailure { _actionMessage.value = it.localizedMessage ?: "تعذر حفظ التقييم" }
+        .onFailure { _actionMessage.value = it.unwrapFirestoreMessage("تعذر حفظ التقييم") }
     }
   }
 
@@ -343,7 +474,7 @@ class CustomerViewModel(
     viewModelScope.launch {
       repository.submitSupportTicket("CUSTOMER", orderId, subject, message)
         .onSuccess { _actionMessage.value = "تم فتح تذكرة الدعم بنجاح" }
-        .onFailure { _actionMessage.value = it.localizedMessage ?: "تعذر إرسال التذكرة" }
+        .onFailure { _actionMessage.value = it.unwrapFirestoreMessage("تعذر إرسال التذكرة") }
     }
   }
 
@@ -351,7 +482,7 @@ class CustomerViewModel(
     viewModelScope.launch {
       repository.updateUserProfile(displayName, phone, zone.id)
         .onSuccess { _actionMessage.value = "تم تحديث الملف الشخصي" }
-        .onFailure { _actionMessage.value = it.localizedMessage ?: "تعذر تحديث البيانات" }
+        .onFailure { _actionMessage.value = it.unwrapFirestoreMessage("تعذر تحديث البيانات") }
     }
   }
 }

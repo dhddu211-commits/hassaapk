@@ -225,12 +225,14 @@ fun formatAuditAction(raw: String, isAr: Boolean): String = when (raw) {
   "INITIALIZE_SUPER_ADMIN_AND_ECOSYSTEM" -> if (isAr) "تفعيل إدارة هسّه ومناطق نينوى" else "HASSA Management Activated"
   "UPSERT_STAFF_ACCOUNT" -> if (isAr) "تحديث حساب موظف" else "Staff Account Updated"
   "UPDATE_PLATFORM_CONFIG" -> if (isAr) "تحديث إعدادات هسّه" else "Platform Settings Updated"
+  "UPDATE_ORDER_DISPATCH" -> if (isAr) "تحديث حالة وتوجيه طلب" else "Order Dispatch Updated"
   else -> if (isAr) "إجراء إداري" else "Administrative Action"
 }
 
 fun formatCollectionName(raw: String, isAr: Boolean): String = when (raw) {
   "zones" -> if (isAr) "مناطق نينوى" else "Zones"
   "merchants" -> if (isAr) "المتاجر" else "Stores"
+  "orders" -> if (isAr) "الطلبات" else "Orders"
   "custom_requests" -> if (isAr) "الطلبات الخاصة" else "Custom Requests"
   "captains" -> if (isAr) "الكباتن" else "Captains"
   "support_tickets" -> if (isAr) "الدعم والشكاوى" else "Support"

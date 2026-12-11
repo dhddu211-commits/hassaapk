@@ -251,8 +251,9 @@ service cloud.firestore {
           && exists(/databases/$(database)/documents/merchants/$(merchantId))
           && get(/databases/$(database)/documents/merchants/$(merchantId)).data.ownerUid == request.auth.uid
           && incoming().keys().hasAll(['merchantId', 'ownerUid', 'name', 'priceIqd', 'categoryId', 'stockQty', 'available', 'createdAt', 'updatedAt'])
-          && incoming().keys().hasOnly(['merchantId', 'ownerUid', 'name', 'description', 'priceIqd', 'categoryId', 'optionsSummary', 'stockQty', 'available', 'featured', 'discountPercent', 'createdAt', 'updatedAt'])
+          && incoming().keys().hasOnly(['merchantId', 'ownerUid', 'name', 'description', 'priceIqd', 'categoryId', 'imageUrl', 'optionsSummary', 'stockQty', 'available', 'featured', 'discountPercent', 'createdAt', 'updatedAt'])
           && incoming().name is string && incoming().name.size() >= 1 && incoming().name.size() <= 120
+          && (!('imageUrl' in incoming()) || (incoming().imageUrl is string && incoming().imageUrl.size() <= 120000))
           && incoming().priceIqd is int && incoming().priceIqd >= 0 && incoming().priceIqd <= 100000000
           && incoming().stockQty is int && incoming().stockQty >= 0 && incoming().stockQty <= 100000
           && incoming().available is bool
@@ -264,11 +265,12 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && (existing().ownerUid == request.auth.uid || hasStaffRole(['SUPER_ADMIN', 'ADMIN', 'MERCHANT_MANAGER']))
           && incoming().name is string && incoming().name.size() >= 1 && incoming().name.size() <= 120
+          && (!('imageUrl' in incoming()) || (incoming().imageUrl is string && incoming().imageUrl.size() <= 120000))
           && incoming().priceIqd is int && incoming().priceIqd >= 0 && incoming().priceIqd <= 100000000
           && incoming().stockQty is int && incoming().stockQty >= 0 && incoming().stockQty <= 100000
           && incoming().available is bool
           && isValidTimestamp(incoming().updatedAt)
-          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'priceIqd', 'categoryId', 'optionsSummary', 'stockQty', 'available', 'featured', 'discountPercent', 'updatedAt']);
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'priceIqd', 'categoryId', 'imageUrl', 'optionsSummary', 'stockQty', 'available', 'featured', 'discountPercent', 'updatedAt']);
         allow delete: if isValidId(merchantId) && isValidId(productId) && isSignedIn()
           && (existing().ownerUid == request.auth.uid || isSuperAdmin());
       }
@@ -438,7 +440,7 @@ service cloud.firestore {
       return data.customerUid is string && data.customerUid.size() <= 128
         && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100
         && data.description is string && data.description.size() >= 3 && data.description.size() <= 1000
-        && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500))
+        && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 120000))
         && (!('knownMerchantName' in data) || (data.knownMerchantName is string && data.knownMerchantName.size() <= 120))
         && data.pickupZoneId is string && data.pickupZoneId.size() >= 1 && data.pickupZoneId.size() <= 64
         && data.dropoffAddress is string && data.dropoffAddress.size() >= 1 && data.dropoffAddress.size() <= 300

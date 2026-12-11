@@ -112,6 +112,12 @@ class MerchantViewModel(
       repository.observeMySupportTickets(currentUserId)
     }
 
+  @OptIn(ExperimentalCoroutinesApi::class)
+  val platformConfigState: StateFlow<com.hassa.shared.models.PlatformSettings?> = refreshTrigger
+    .flatMapLatest { repository.observePlatformConfig() }
+    .catch { if (it is CancellationException) throw it }
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
   private val _actionMessage = MutableStateFlow<String?>(null)
   val actionMessage: StateFlow<String?> = _actionMessage.asStateFlow()
 
@@ -173,7 +179,16 @@ class MerchantViewModel(
     }
   }
 
-  fun addProduct(merchantId: String, name: String, description: String, priceIqd: Long, stockQty: Long, categoryId: String, options: String) {
+  fun addProduct(
+    merchantId: String,
+    name: String,
+    description: String,
+    priceIqd: Long,
+    stockQty: Long,
+    categoryId: String,
+    options: String,
+    imageUrl: String = "",
+  ) {
     viewModelScope.launch {
       _isBusy.value = true
       repository.addProduct(
@@ -185,11 +200,51 @@ class MerchantViewModel(
           priceIqd = priceIqd,
           stockQty = stockQty,
           categoryId = categoryId,
+          imageUrl = imageUrl.trim(),
           optionsSummary = options.trim(),
           available = true,
         ),
       ).onSuccess { _actionMessage.value = "تمت إضافة المنتج بنجاح" }
         .onFailure { _actionMessage.value = it.unwrapFirestoreMessage("تعذر إضافة المنتج") }
+      _isBusy.value = false
+    }
+  }
+
+  fun updateProduct(
+    merchantId: String,
+    productId: String,
+    name: String,
+    description: String,
+    priceIqd: Long,
+    stockQty: Long,
+    categoryId: String,
+    options: String,
+    imageUrl: String,
+  ) {
+    viewModelScope.launch {
+      _isBusy.value = true
+      repository.updateProduct(
+        merchantId = merchantId,
+        productId = productId,
+        name = name,
+        description = description,
+        priceIqd = priceIqd,
+        stockQty = stockQty,
+        categoryId = categoryId,
+        imageUrl = imageUrl,
+        optionsSummary = options,
+      ).onSuccess { _actionMessage.value = "تم تحديث بيانات المنتج" }
+        .onFailure { _actionMessage.value = it.unwrapFirestoreMessage("تعذر تحديث المنتج") }
+      _isBusy.value = false
+    }
+  }
+
+  fun deleteProduct(merchantId: String, productId: String) {
+    viewModelScope.launch {
+      _isBusy.value = true
+      repository.deleteProduct(merchantId, productId)
+        .onSuccess { _actionMessage.value = "تم حذف المنتج" }
+        .onFailure { _actionMessage.value = it.unwrapFirestoreMessage("تعذر حذف المنتج") }
       _isBusy.value = false
     }
   }

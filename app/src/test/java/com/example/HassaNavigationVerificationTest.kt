@@ -3,11 +3,13 @@ package com.example
 import com.hassa.feature.admin.AdminViewModel
 import com.hassa.feature.admin.TimeRangeFilter
 import com.hassa.feature.captain.CaptainViewModel
+import com.hassa.feature.customer.CustomerViewModel
 import com.hassa.feature.merchant.MerchantViewModel
 import com.hassa.shared.core.HassaPermission
 import com.hassa.shared.core.HassaRbacEngine
 import com.hassa.shared.core.HassaRole
 import com.hassa.shared.models.AdminMember
+import com.hassa.shared.models.ProductItem
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -33,6 +35,7 @@ class HassaNavigationVerificationTest {
   @Test
   fun captainMerchantAndAdminRootsDoNotHaveDeadOnRetryOrSignOutOnRetry() {
     val files = listOf(
+      "shared/src/main/java/com/hassa/feature/customer/CustomerScreens.kt",
       "shared/src/main/java/com/hassa/feature/captain/CaptainScreens.kt",
       "shared/src/main/java/com/hassa/feature/merchant/MerchantScreens.kt",
       "shared/src/main/java/com/hassa/feature/admin/AdminScreens.kt",
@@ -98,6 +101,7 @@ class HassaNavigationVerificationTest {
   @Test
   fun allFeatureViewModelsExposeRetryMethod() {
     listOf(
+      CustomerViewModel::class.java,
       CaptainViewModel::class.java,
       MerchantViewModel::class.java,
       AdminViewModel::class.java,
@@ -147,5 +151,25 @@ class HassaNavigationVerificationTest {
     assertTrue(adminAct.contains("AdminAppRoot("))
     assertTrue("AdminMainActivity must pass currentUserEmail", adminAct.contains("currentUserEmail = email"))
     assertEquals(4, TimeRangeFilter.entries.size)
+  }
+
+  @Test
+  fun productPhotosAndLaunchSplashAreWiredAcrossEcosystem() {
+    val product = ProductItem(name = "كباب عراقي", priceIqd = 12000L, imageUrl = "data:image/jpeg;base64,abc")
+    assertEquals("data:image/jpeg;base64,abc", product.toCreateMap()["imageUrl"])
+
+    val merchantText = readFeatureFile("shared/src/main/java/com/hassa/feature/merchant/MerchantScreens.kt")
+    assertTrue(merchantText.contains("PickVisualMedia"))
+    assertTrue(merchantText.contains("encodeUriToDataUri"))
+
+    val customerText = readFeatureFile("shared/src/main/java/com/hassa/feature/customer/CustomerScreens.kt")
+    assertTrue(customerText.contains("HassaAsyncOrDataImage"))
+    assertTrue(customerText.contains("encodeUriToDataUri"))
+
+    val bootstrapText = readFeatureFile("shared/src/main/java/com/hassa/shared/authentication/HassaFirebaseBootstrap.kt")
+    assertTrue(bootstrapText.contains("HassaLaunchSplashOverlay"))
+
+    val portalText = readFeatureFile("app/src/main/java/com/example/MainActivity.kt")
+    assertTrue(portalText.contains("HassaLaunchSplashOverlay"))
   }
 }
