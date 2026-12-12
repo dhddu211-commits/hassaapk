@@ -1,12 +1,17 @@
 package com.example
 
+import com.hassa.shared.core.ApprovalStatus
 import com.hassa.shared.core.HassaPermission
 import com.hassa.shared.core.HassaPricingEngine
 import com.hassa.shared.core.HassaRbacEngine
 import com.hassa.shared.core.HassaRole
+import com.hassa.shared.core.HassaSubscriptionConfig
+import com.hassa.shared.core.HassaSubscriptionEngine
 import com.hassa.shared.core.HassaValidation
+import com.hassa.shared.core.MerchantSubscriptionStatus
 import com.hassa.shared.core.NinevehZone
 import com.hassa.shared.models.AdminMember
+import com.hassa.shared.models.MerchantStore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -62,5 +67,39 @@ class HassaEcosystemTest {
 
     val accepted = HassaValidation.validateCustomRequest("شراء اسطوانة غاز ومواد غذائية", "الجدعة - قرب المدرسة", 2)
     assertNull(accepted)
+  }
+
+  @Test
+  fun subscriptionEngineEnforcesMonthlyCycleLockoutAndRenewal() {
+    val now = 1_700_000_000_000L
+    val unpaidStore = MerchantStore(
+      id = "s1",
+      approvalStatus = ApprovalStatus.APPROVED.name,
+      subscriptionStatus = MerchantSubscriptionStatus.UNPAID.name,
+    )
+    assertFalse(HassaSubscriptionEngine.isSubscriptionActive(unpaidStore, now))
+    assertFalse(HassaSubscriptionEngine.canStoreOperate(unpaidStore, now))
+
+    val nextExp = HassaSubscriptionEngine.nextExpiryAfterPayment(0L, now)
+    assertEquals(now + HassaSubscriptionConfig.CYCLE_DURATION_MS, nextExp)
+
+    val activeStore = unpaidStore.copy(
+      subscriptionStatus = MerchantSubscriptionStatus.ACTIVE.name,
+      subscriptionExpiresAtMs = nextExp,
+    )
+    assertTrue(HassaSubscriptionEngine.isSubscriptionActive(activeStore, now))
+    assertTrue(HassaSubscriptionEngine.canStoreOperate(activeStore, now))
+    assertEquals(30, HassaSubscriptionEngine.daysRemaining(activeStore, now))
+    assertFalse(HassaSubscriptionEngine.isRenewalDueSoon(activeStore, now))
+
+    val almostExpired = activeStore.copy(subscriptionExpiresAtMs = now + 3 * HassaSubscriptionConfig.DAY_MS)
+    assertTrue(HassaSubscriptionEngine.isRenewalDueSoon(almostExpired, now))
+
+    val expiredTime = nextExp + 1_000L
+    assertEquals(MerchantSubscriptionStatus.EXPIRED, HassaSubscriptionEngine.effectiveStatus(activeStore, expiredTime))
+    assertFalse(HassaSubscriptionEngine.canStoreOperate(activeStore, expiredTime))
+
+    assertNotNull(HassaValidation.validateSubscriptionPaymentInput("12"))
+    assertNull(HassaValidation.validateSubscriptionPaymentInput("MC-9227751154"))
   }
 }

@@ -67,6 +67,9 @@ import com.hassa.shared.core.ApprovalStatus
 import com.hassa.shared.core.CustomRequestStatus
 import com.hassa.shared.core.HassaAppTarget
 import com.hassa.shared.core.HassaPricingEngine
+import com.hassa.shared.core.HassaSubscriptionConfig
+import com.hassa.shared.core.HassaSubscriptionEngine
+import com.hassa.shared.core.MerchantSubscriptionStatus
 import com.hassa.shared.core.NinevehZone
 import com.hassa.shared.core.OrderStatus
 import com.hassa.shared.core.formatSettlementStatus
@@ -82,6 +85,7 @@ import com.hassa.shared.models.CaptainProfile
 import com.hassa.shared.models.CustomRequest
 import com.hassa.shared.models.HassaOrder
 import com.hassa.shared.models.MerchantStore
+import com.hassa.shared.models.MerchantSubscriptionPayment
 import com.hassa.shared.models.SettlementRecord
 import com.hassa.shared.models.SupportTicket
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -181,7 +185,7 @@ object HassaAndroidNotificationBridge {
         .setContentTitle(notification.title)
         .setContentText(notification.body)
         .setStyle(NotificationCompat.BigTextStyle().bigText(notification.body))
-        .setColor(0xFFFCB106.toInt())
+        .setColor(0xFFFFC801.toInt())
         .setAutoCancel(true)
         .setPriority(
           if (notification.category == NotificationCategory.ORDER || notification.category == NotificationCategory.DISPATCH) {
@@ -226,6 +230,9 @@ class HassaNotificationFeedTracker(
 
   private var merchantStoresSeeded = false
   private val merchantStoreApprovals = mutableMapOf<String, String>()
+  private val merchantStoreSubStatuses = mutableMapOf<String, String>()
+  private var merchantSubsSeeded = false
+  private val merchantSubStatuses = mutableMapOf<String, String>()
   private var merchantOrdersSeeded = false
   private val merchantOrderStatuses = mutableMapOf<String, String>()
   private var merchantSettlementsSeeded = false
@@ -235,6 +242,8 @@ class HassaNotificationFeedTracker(
   private val adminOrderIds = mutableSetOf<String>()
   private var adminMerchantsSeeded = false
   private val adminPendingMerchantIds = mutableSetOf<String>()
+  private var adminSubsSeeded = false
+  private val adminPendingSubIds = mutableSetOf<String>()
   private var adminCaptainsSeeded = false
   private val adminPendingCaptainIds = mutableSetOf<String>()
   private var adminCustomSeeded = false
@@ -490,9 +499,40 @@ class HassaNotificationFeedTracker(
     stores: List<MerchantStore>,
     orders: List<HassaOrder>,
     settlements: List<SettlementRecord>,
+    subscriptions: List<MerchantSubscriptionPayment> = emptyList(),
   ) {
     if (!merchantStoresSeeded) {
-      stores.forEach { if (it.id.isNotBlank()) merchantStoreApprovals[it.id] = it.approvalStatus }
+      stores.forEach {
+        if (it.id.isNotBlank()) {
+          merchantStoreApprovals[it.id] = it.approvalStatus
+          val effSub = HassaSubscriptionEngine.effectiveStatus(it)
+          merchantStoreSubStatuses[it.id] = effSub.name
+          if (effSub == MerchantSubscriptionStatus.EXPIRED || effSub == MerchantSubscriptionStatus.UNPAID || effSub == MerchantSubscriptionStatus.REJECTED) {
+            appendNotification(
+              context = context,
+              notification = HassaInAppNotification(
+                id = "mer_sub_due_${it.id}_${effSub.name}",
+                title = if (isAr) "تنبيه الاشتراك الشهري (${it.storeName})" else "Monthly Subscription Required",
+                body = if (isAr) "يرجى تحويل ${HassaPricingEngine.formatIqd(HassaSubscriptionConfig.MONTHLY_FEE_IQD, true)} إلى ماستركارد ${HassaSubscriptionConfig.MASTERCARD_NUMBER} لتفعيل أو تجديد المتجر" else "Transfer 10,000 IQD to MasterCard ${HassaSubscriptionConfig.MASTERCARD_NUMBER} to activate",
+                category = NotificationCategory.FINANCE,
+              ),
+              postToOs = false,
+            )
+          } else if (HassaSubscriptionEngine.isRenewalDueSoon(it)) {
+            val days = HassaSubscriptionEngine.daysRemaining(it)
+            appendNotification(
+              context = context,
+              notification = HassaInAppNotification(
+                id = "mer_sub_soon_${it.id}_$days",
+                title = if (isAr) "قرب موعد تجديد الاشتراك الشهري" else "Subscription Renewal Soon",
+                body = if (isAr) "متبقي $days أيام على انتهاء اشتراك ${it.storeName} (10,000 د.ع)" else "$days days left for monthly renewal",
+                category = NotificationCategory.FINANCE,
+              ),
+              postToOs = true,
+            )
+          }
+        }
+      }
       merchantStoresSeeded = true
     } else {
       stores.forEach { store ->
@@ -508,6 +548,52 @@ class HassaNotificationFeedTracker(
               title = if (isAr) "حالة اعتماد المتجر (${store.storeName})" else "Store Status (${store.storeName})",
               body = st.labelAr,
               category = NotificationCategory.APPROVAL,
+            ),
+            postToOs = true,
+          )
+        }
+        val effSub = HassaSubscriptionEngine.effectiveStatus(store)
+        val prevSub = merchantStoreSubStatuses[store.id]
+        if (prevSub != null && prevSub != effSub.name) {
+          merchantStoreSubStatuses[store.id] = effSub.name
+          appendNotification(
+            context = context,
+            notification = HassaInAppNotification(
+              id = "mer_sub_status_${store.id}_${effSub.name}",
+              title = if (isAr) "تحديث اشتراك المتجر (${store.storeName})" else "Subscription Update",
+              body = if (isAr) effSub.labelAr else effSub.labelEn,
+              category = NotificationCategory.FINANCE,
+            ),
+            postToOs = true,
+          )
+        }
+      }
+    }
+
+    if (!merchantSubsSeeded) {
+      subscriptions.forEach { if (it.id.isNotBlank()) merchantSubStatuses[it.id] = it.status }
+      merchantSubsSeeded = true
+    } else {
+      subscriptions.forEach { sub ->
+        if (sub.id.isBlank()) return@forEach
+        val prev = merchantSubStatuses[sub.id]
+        if (prev != sub.status && (sub.status == "APPROVED" || sub.status == "REJECTED")) {
+          merchantSubStatuses[sub.id] = sub.status
+          appendNotification(
+            context = context,
+            notification = HassaInAppNotification(
+              id = "mer_sub_pay_${sub.id}_${sub.status}",
+              title = if (sub.status == "APPROVED") {
+                if (isAr) "تم تفعيل الاشتراك الشهري (30 يوماً)" else "Monthly Subscription Activated"
+              } else {
+                if (isAr) "تعذر توثيق حوالة الاشتراك" else "Subscription Payment Rejected"
+              },
+              body = if (sub.status == "APPROVED") {
+                if (isAr) "تم تأكيد دفع ${HassaPricingEngine.formatIqd(sub.amountIqd, true)} (${sub.storeName})" else "10,000 IQD confirmed"
+              } else {
+                sub.adminNote.ifBlank { if (isAr) "يرجى إعادة التحقق من رقم المرجع وإرسال الوصل" else "Please recheck transfer reference" }
+              },
+              category = NotificationCategory.FINANCE,
             ),
             postToOs = true,
           )
@@ -600,6 +686,7 @@ class HassaNotificationFeedTracker(
     captains: List<CaptainProfile>,
     customRequests: List<CustomRequest>,
     tickets: List<SupportTicket>,
+    subscriptions: List<MerchantSubscriptionPayment> = emptyList(),
   ) {
     if (!adminOrdersSeeded) {
       orders.forEach { if (it.id.isNotBlank()) adminOrderIds.add(it.id) }
@@ -647,6 +734,39 @@ class HassaNotificationFeedTracker(
               title = if (isAr) "طلب تسجيل متجر جديد" else "New Store Registration",
               body = "${store.storeName} • ${NinevehZone.fromId(store.zoneId).nameAr}",
               category = NotificationCategory.APPROVAL,
+            ),
+            postToOs = true,
+          )
+        }
+      }
+    }
+
+    if (!adminSubsSeeded) {
+      subscriptions.filter { it.status == "PENDING_VERIFICATION" }
+        .forEach { if (it.id.isNotBlank()) adminPendingSubIds.add(it.id) }
+      if (adminPendingSubIds.isNotEmpty()) {
+        appendNotification(
+          context = context,
+          notification = HassaInAppNotification(
+            id = "adm_sub_pending_init",
+            title = if (isAr) "${adminPendingSubIds.size} اشتراكات تجار بانتظار التأكيد" else "${adminPendingSubIds.size} Pending Subscriptions",
+            body = if (isAr) "راجع حوالات الماستركارد (${HassaSubscriptionConfig.MASTERCARD_NUMBER}) بقيمة 10,000 د.ع" else "Verify MasterCard 10,000 IQD transfers",
+            category = NotificationCategory.FINANCE,
+          ),
+          postToOs = false,
+        )
+      }
+      adminSubsSeeded = true
+    } else {
+      subscriptions.filter { it.status == "PENDING_VERIFICATION" }.forEach { sub ->
+        if (sub.id.isNotBlank() && adminPendingSubIds.add(sub.id)) {
+          appendNotification(
+            context = context,
+            notification = HassaInAppNotification(
+              id = "adm_sub_${sub.id}",
+              title = if (isAr) "حوالة اشتراك تاجر جديدة (10,000 د.ع)" else "New Merchant Subscription Payment",
+              body = "${sub.storeName} • مرجع: ${sub.transferReference}",
+              category = NotificationCategory.FINANCE,
             ),
             postToOs = true,
           )

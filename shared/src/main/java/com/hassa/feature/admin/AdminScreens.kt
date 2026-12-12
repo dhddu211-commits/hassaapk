@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeliveryDining
@@ -68,6 +69,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -79,10 +81,14 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.hassa.shared.core.AppLanguage
 import com.hassa.shared.core.ApprovalStatus
 import com.hassa.shared.core.CustomRequestStatus
+import com.hassa.shared.core.HassaAppTarget
 import com.hassa.shared.core.HassaPermission
 import com.hassa.shared.core.HassaPricingEngine
 import com.hassa.shared.core.HassaRbacEngine
 import com.hassa.shared.core.HassaRole
+import com.hassa.shared.core.HassaSubscriptionConfig
+import com.hassa.shared.core.HassaSubscriptionEngine
+import com.hassa.shared.core.MerchantSubscriptionStatus
 import com.hassa.shared.core.NinevehZone
 import com.hassa.shared.core.OrderStatus
 import com.hassa.shared.core.ThemeModePreference
@@ -114,10 +120,9 @@ import com.hassa.shared.designsystem.LocalHassaColors
 import com.hassa.shared.models.AdminMember
 import com.hassa.shared.models.CustomRequest
 import com.hassa.shared.models.HassaOrder
+import com.hassa.shared.models.MerchantSubscriptionPayment
 import com.hassa.shared.models.SupportTicket
 import com.hassa.shared.models.ZoneConfig
-import androidx.compose.ui.platform.LocalContext
-import com.hassa.shared.core.HassaAppTarget
 import com.hassa.shared.network.HassaRepository
 import com.hassa.shared.notifications.HassaNotificationBellButton
 import com.hassa.shared.notifications.HassaNotificationCenterSheet
@@ -153,6 +158,7 @@ fun AdminAppRoot(
   val adminsState by vm.allAdminsState.collectAsStateWithLifecycle()
   val zonesState by vm.allZonesState.collectAsStateWithLifecycle()
   val merchantsState by vm.allMerchantsState.collectAsStateWithLifecycle()
+  val subscriptionsState by vm.allSubscriptionsState.collectAsStateWithLifecycle()
   val captainsState by vm.allCaptainsState.collectAsStateWithLifecycle()
   val ordersState by vm.allOrdersState.collectAsStateWithLifecycle()
   val customRequestsState by vm.allCustomRequestsState.collectAsStateWithLifecycle()
@@ -182,6 +188,7 @@ fun AdminAppRoot(
   var showCreateSettlement by remember { mutableStateOf(false) }
   var resolvingTicket by remember { mutableStateOf<SupportTicket?>(null) }
   var managingOrder by remember { mutableStateOf<HassaOrder?>(null) }
+  var rejectingSubscription by remember { mutableStateOf<MerchantSubscriptionPayment?>(null) }
 
   val snackbarHostState = remember { SnackbarHostState() }
   LaunchedEffect(actionMessage) {
@@ -209,7 +216,7 @@ fun AdminAppRoot(
   val isSuperAdmin = HassaRbacEngine.isSuperAdmin(adminMember, currentUserEmail)
   val hasStaffAccess = isSuperAdmin || (adminMember != null && adminMember.active)
 
-  LaunchedEffect(hasStaffAccess, ordersState, merchantsState, captainsState, customRequestsState, ticketsState) {
+  LaunchedEffect(hasStaffAccess, ordersState, merchantsState, captainsState, customRequestsState, ticketsState, subscriptionsState) {
     if (hasStaffAccess) {
       notifTracker.onAdminStateUpdated(
         context = context,
@@ -218,6 +225,7 @@ fun AdminAppRoot(
         captains = (captainsState as? UiState.Success)?.data.orEmpty(),
         customRequests = (customRequestsState as? UiState.Success)?.data.orEmpty(),
         tickets = (ticketsState as? UiState.Success)?.data.orEmpty(),
+        subscriptions = (subscriptionsState as? UiState.Success)?.data.orEmpty(),
       )
     }
   }
@@ -576,11 +584,14 @@ fun AdminAppRoot(
           verticalArrangement = Arrangement.spacedBy(HassaSpacing.md),
         ) {
           item {
+            val allSubs = (subscriptionsState as? UiState.Success)?.data.orEmpty()
+            val pendingSubsCount = allSubs.count { it.status == "PENDING_VERIFICATION" }
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
               val sections = listOf(
                 "orders" to "الطلبات",
                 "custom" to "طلبات هسّه الخاصة",
                 "merchants" to "المتاجر",
+                "subscriptions" to if (pendingSubsCount > 0) "اشتراكات التجار ($pendingSubsCount)" else "اشتراكات التجار",
                 "captains" to "الكباتن والمركبات",
               )
               items(sections) { (id, label) ->
@@ -691,6 +702,8 @@ fun AdminAppRoot(
                     item { HassaEmptyState(title = "لا توجد متاجر مسجلة", message = "عند تسجيل التجار ستتم مراجعتهم من هنا.") }
                   } else {
                     itemsIndexed(merchants, key = { idx, store -> store.id.ifBlank { "merch_$idx" } }) { _, store ->
+                      val subStatus = HassaSubscriptionEngine.effectiveStatus(store)
+                      val subDaysLeft = HassaSubscriptionEngine.daysRemaining(store)
                       HassaCard(modifier = Modifier.fillMaxWidth()) {
                         Row(
                           modifier = Modifier.fillMaxWidth(),
@@ -723,6 +736,26 @@ fun AdminAppRoot(
                           }
                           HassaStatusBadge(text = ApprovalStatus.fromRaw(store.approvalStatus).labelAr, tone = tone)
                         }
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                          horizontalArrangement = Arrangement.spacedBy(8.dp),
+                          verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                          HassaStatusBadge(
+                            text = if (subStatus == MerchantSubscriptionStatus.ACTIVE) "اشتراك نشط ($subDaysLeft يوم)" else subStatus.labelAr,
+                            tone = when (subStatus) {
+                              MerchantSubscriptionStatus.ACTIVE -> BadgeTone.SUCCESS
+                              MerchantSubscriptionStatus.PENDING_VERIFICATION -> BadgeTone.INFO
+                              else -> BadgeTone.ERROR
+                            },
+                          )
+                          if (store.subscriptionPaidMonths > 0) {
+                            HassaStatusBadge(
+                              text = "دفعات: ${store.subscriptionPaidMonths}",
+                              tone = BadgeTone.NEUTRAL,
+                            )
+                          }
+                        }
                         Spacer(Modifier.height(8.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                           HassaPrimaryButton(
@@ -737,6 +770,131 @@ fun AdminAppRoot(
                             onClick = { vm.approveMerchant(store.id, ApprovalStatus.SUSPENDED, null) },
                             modifier = Modifier.weight(1f),
                           )
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+
+            "subscriptions" -> {
+              item {
+                HassaCard(containerColor = HassaPalette.Navy) {
+                  Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Default.CreditCard, contentDescription = null, tint = HassaPalette.PrimaryYellow)
+                    Text(
+                      text = "حساب المالك لتحصيل اشتراكات التجار",
+                      style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                      color = androidx.compose.ui.graphics.Color.White,
+                    )
+                  }
+                  Spacer(Modifier.height(4.dp))
+                  Text(
+                    text = "${HassaSubscriptionConfig.BANK_NAME_AR} • رقم: ${HassaSubscriptionConfig.MASTERCARD_NUMBER}",
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                    color = HassaPalette.PrimaryYellow,
+                  )
+                  Text(
+                    text = "حامل البطاقة: ${HassaSubscriptionConfig.MASTERCARD_HOLDER} • الاشتراك: 10,000 د.ع شهرياً (كل 30 يوماً)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.85f),
+                  )
+                }
+              }
+
+              when (val st = subscriptionsState) {
+                is UiState.Loading -> item { HassaSkeletonList(count = 3) }
+                is UiState.Error -> item { HassaErrorState("تعذر تحميل اشتراكات التجار", st.message, onRetry = vm::retry) }
+                is UiState.Success -> {
+                  val subs = st.data
+                  if (subs.isEmpty()) {
+                    item {
+                      HassaEmptyState(
+                        title = "لا توجد حوالات اشتراك بعد",
+                        message = "ستظهر هنا حوالات التجار (10,000 د.ع / شهرياً) على الماستركارد ${HassaSubscriptionConfig.MASTERCARD_NUMBER}.",
+                      )
+                    }
+                  } else {
+                    itemsIndexed(subs, key = { idx, sub -> sub.id.ifBlank { "sub_$idx" } }) { idx, sub ->
+                      HassaAnimatedEntrance(index = idx) {
+                        HassaCard(modifier = Modifier.fillMaxWidth()) {
+                          Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                          ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                              Text(sub.storeName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                              Text("${sub.ownerName} • ${sub.billingMonthLabel}", style = MaterialTheme.typography.bodySmall)
+                            }
+                            HassaStatusBadge(
+                              text = when (sub.status) {
+                                "APPROVED" -> "مؤكد (30 يوم)"
+                                "REJECTED" -> "مرفوض"
+                                else -> "بانتظار التأكيد"
+                              },
+                              tone = when (sub.status) {
+                                "APPROVED" -> BadgeTone.SUCCESS
+                                "REJECTED" -> BadgeTone.ERROR
+                                else -> BadgeTone.WARNING
+                              },
+                            )
+                          }
+                          Spacer(Modifier.height(6.dp))
+                          Text(
+                            text = "المبلغ: ${HassaPricingEngine.formatIqd(sub.amountIqd)} • مرجع التحويل: ${sub.transferReference}",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                          )
+                          if (sub.senderName.isNotBlank() || sub.senderCardOrPhone.isNotBlank()) {
+                            Text(
+                              text = "المرسل: ${sub.senderName.ifBlank { "-" }} ${if (sub.senderCardOrPhone.isNotBlank()) "• ${sub.senderCardOrPhone}" else ""}",
+                              style = MaterialTheme.typography.bodySmall,
+                              color = LocalHassaColors.current.textSecondary,
+                            )
+                          }
+                          if (sub.receiptImageUrl.isNotBlank()) {
+                            Spacer(Modifier.height(8.dp))
+                            HassaAsyncOrDataImage(
+                              imageSource = sub.receiptImageUrl,
+                              contentDescription = "وصل التحويل (${sub.storeName})",
+                              fallbackIcon = Icons.Default.PhotoLibrary,
+                              modifier = Modifier
+                                .fillMaxWidth()
+                                .height(160.dp)
+                                .clip(RoundedCornerShape(12.dp)),
+                            )
+                          }
+                          if (sub.adminNote.isNotBlank()) {
+                            Spacer(Modifier.height(4.dp))
+                            Text("ملاحظة الإدارة: ${sub.adminNote}", style = MaterialTheme.typography.labelSmall, color = LocalHassaColors.current.textSecondary)
+                          }
+                          if (sub.status == "PENDING_VERIFICATION") {
+                            Spacer(Modifier.height(10.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                              HassaPrimaryButton(
+                                text = "تأكيد الدفع (30 يوم)",
+                                enabled = !isBusy,
+                                testTag = "approve_sub_${sub.id}",
+                                onClick = {
+                                  vm.reviewMerchantSubscription(
+                                    paymentId = sub.id,
+                                    merchantId = sub.merchantId,
+                                    approved = true,
+                                    adminNote = "تم تأكيد وصول 10,000 د.ع إلى ماستركارد ${HassaSubscriptionConfig.MASTERCARD_NUMBER} وتفعيل الاشتراك 30 يوماً",
+                                  )
+                                },
+                                modifier = Modifier.weight(1f),
+                              )
+                              HassaDestructiveButton(
+                                text = "رفض الحوالة",
+                                enabled = !isBusy,
+                                testTag = "reject_sub_${sub.id}",
+                                onClick = { rejectingSubscription = sub },
+                                modifier = Modifier.weight(1f),
+                              )
+                            }
+                          }
                         }
                       }
                     }
@@ -1175,6 +1333,42 @@ fun AdminAppRoot(
       },
       dismissButton = {
         TextButton(onClick = { resolvingTicket = null }) { Text("إلغاء") }
+      },
+    )
+  }
+
+  rejectingSubscription?.let { sub ->
+    var rejectReason by remember { mutableStateOf("لم يتم العثور على الحوالة — تأكد من رقم المرجع وحوّل إلى ${HassaSubscriptionConfig.MASTERCARD_NUMBER}") }
+    AlertDialog(
+      onDismissRequest = { rejectingSubscription = null },
+      title = { Text("رفض حوالة الاشتراك الشهري") },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Text("${sub.storeName} • مرجع: ${sub.transferReference}", fontWeight = FontWeight.Bold)
+          HassaTextField(
+            value = rejectReason,
+            onValueChange = { rejectReason = it },
+            label = "سبب الرفض (يظهر للتاجر)",
+            singleLine = false,
+          )
+        }
+      },
+      confirmButton = {
+        HassaDestructiveButton(
+          text = "تأكيد الرفض",
+          onClick = {
+            vm.reviewMerchantSubscription(
+              paymentId = sub.id,
+              merchantId = sub.merchantId,
+              approved = false,
+              adminNote = rejectReason.ifBlank { "تعذر التحقق من الحوالة" },
+            )
+            rejectingSubscription = null
+          },
+        )
+      },
+      dismissButton = {
+        TextButton(onClick = { rejectingSubscription = null }) { Text("إلغاء") }
       },
     )
   }

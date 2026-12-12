@@ -223,6 +223,13 @@ service cloud.firestore {
         && (!('ratingAvg' in data) || data.ratingAvg is number)
         && (!('ratingCount' in data) || data.ratingCount is int)
         && (!('commissionPercent' in data) || data.commissionPercent is number)
+        && (!('subscriptionStatus' in data) || data.subscriptionStatus in ['UNPAID', 'PENDING_VERIFICATION', 'ACTIVE', 'EXPIRED', 'REJECTED'])
+        && (!('subscriptionFeeIqd' in data) || (data.subscriptionFeeIqd is int && data.subscriptionFeeIqd >= 10000 && data.subscriptionFeeIqd <= 1000000))
+        && (!('subscriptionExpiresAtMs' in data) || (data.subscriptionExpiresAtMs is int && data.subscriptionExpiresAtMs >= 0))
+        && (!('subscriptionPaidMonths' in data) || (data.subscriptionPaidMonths is int && data.subscriptionPaidMonths >= 0))
+        && (!('subscriptionLastRef' in data) || (data.subscriptionLastRef is string && data.subscriptionLastRef.size() <= 80))
+        && (!('subscriptionLastReceiptUrl' in data) || (data.subscriptionLastReceiptUrl is string && data.subscriptionLastReceiptUrl.size() <= 120000))
+        && (!('subscriptionNote' in data) || (data.subscriptionNote is string && data.subscriptionNote.size() <= 400))
         && isValidTimestamp(data.createdAt)
         && isValidTimestamp(data.updatedAt);
     }
@@ -234,20 +241,34 @@ service cloud.firestore {
         && (existing().approvalStatus == 'APPROVED' || existing().ownerUid == request.auth.uid || isStaff());
       allow create: if isValidId(merchantId) && isSignedIn()
         && incoming().ownerUid == request.auth.uid
-        && (incoming().approvalStatus == 'PENDING' || hasStaffRole(['SUPER_ADMIN', 'ADMIN', 'MERCHANT_MANAGER']))
+        && (
+          hasStaffRole(['SUPER_ADMIN', 'ADMIN', 'MERCHANT_MANAGER'])
+          || (
+            incoming().approvalStatus == 'PENDING'
+            && incoming().openNow == false
+            && (!('subscriptionStatus' in incoming()) || incoming().subscriptionStatus in ['UNPAID', 'PENDING_VERIFICATION'])
+            && (!('subscriptionExpiresAtMs' in incoming()) || incoming().subscriptionExpiresAtMs == 0)
+            && (!('subscriptionPaidMonths' in incoming()) || incoming().subscriptionPaidMonths == 0)
+          )
+        )
         && incoming().keys().hasAll(['ownerUid', 'ownerName', 'storeName', 'categoryId', 'zoneId', 'address', 'phone', 'openNow', 'approvalStatus', 'createdAt', 'updatedAt'])
-        && incoming().keys().hasOnly(['ownerUid', 'ownerName', 'storeName', 'categoryId', 'zoneId', 'address', 'phone', 'description', 'workingHours', 'logoUrl', 'openNow', 'approvalStatus', 'ratingAvg', 'ratingCount', 'commissionPercent', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['ownerUid', 'ownerName', 'storeName', 'categoryId', 'zoneId', 'address', 'phone', 'description', 'workingHours', 'logoUrl', 'openNow', 'approvalStatus', 'ratingAvg', 'ratingCount', 'commissionPercent', 'subscriptionStatus', 'subscriptionFeeIqd', 'subscriptionExpiresAtMs', 'subscriptionPaidMonths', 'subscriptionLastRef', 'subscriptionLastReceiptUrl', 'subscriptionNote', 'createdAt', 'updatedAt'])
         && isValidMerchantStore(incoming());
       allow update: if isValidId(merchantId) && isSignedIn()
         && isValidMerchantStore(incoming())
         && incoming().ownerUid == existing().ownerUid
         && incoming().createdAt == existing().createdAt
         && (
-          (hasStaffRole(['SUPER_ADMIN', 'ADMIN', 'MERCHANT_MANAGER'])
-            && incoming().diff(existing()).affectedKeys().hasOnly(['ownerName', 'storeName', 'categoryId', 'zoneId', 'address', 'phone', 'description', 'workingHours', 'logoUrl', 'openNow', 'approvalStatus', 'commissionPercent', 'updatedAt']))
+          (hasStaffRole(['SUPER_ADMIN', 'ADMIN', 'MERCHANT_MANAGER', 'FINANCE_MANAGER'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['ownerName', 'storeName', 'categoryId', 'zoneId', 'address', 'phone', 'description', 'workingHours', 'logoUrl', 'openNow', 'approvalStatus', 'commissionPercent', 'subscriptionStatus', 'subscriptionFeeIqd', 'subscriptionExpiresAtMs', 'subscriptionPaidMonths', 'subscriptionLastRef', 'subscriptionLastReceiptUrl', 'subscriptionNote', 'updatedAt']))
           || (existing().ownerUid == request.auth.uid
             && incoming().approvalStatus == existing().approvalStatus
-            && incoming().diff(existing()).affectedKeys().hasOnly(['ownerName', 'storeName', 'categoryId', 'zoneId', 'address', 'phone', 'description', 'workingHours', 'logoUrl', 'openNow', 'updatedAt']))
+            && (!('subscriptionExpiresAtMs' in incoming()) || incoming().subscriptionExpiresAtMs == existing().get('subscriptionExpiresAtMs', 0))
+            && (!('subscriptionPaidMonths' in incoming()) || incoming().subscriptionPaidMonths == existing().get('subscriptionPaidMonths', 0))
+            && (!('subscriptionFeeIqd' in incoming()) || incoming().subscriptionFeeIqd == existing().get('subscriptionFeeIqd', 10000))
+            && (!('subscriptionStatus' in incoming()) || incoming().subscriptionStatus == existing().get('subscriptionStatus', 'UNPAID') || incoming().subscriptionStatus == 'PENDING_VERIFICATION')
+            && (incoming().openNow == false || (existing().approvalStatus == 'APPROVED' && existing().get('subscriptionStatus', 'UNPAID') == 'ACTIVE'))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['ownerName', 'storeName', 'categoryId', 'zoneId', 'address', 'phone', 'description', 'workingHours', 'logoUrl', 'openNow', 'subscriptionStatus', 'subscriptionLastRef', 'subscriptionLastReceiptUrl', 'subscriptionNote', 'updatedAt']))
         );
       allow delete: if isValidId(merchantId) && isSuperAdmin();
 
@@ -594,6 +615,47 @@ service cloud.firestore {
         && incoming().defaultCommissionPercent is number
         && incoming().captainSharePercent is number
         && isValidTimestamp(incoming().updatedAt);
+      allow delete: if false;
+    }
+
+    // --- 12. Merchant Monthly Subscriptions (10,000 IQD via Rafidain MasterCard) ---
+    function isValidMerchantSubscriptionPayment(data) {
+      return data.merchantId is string && isValidId(data.merchantId)
+        && data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128
+        && data.storeName is string && data.storeName.size() >= 1 && data.storeName.size() <= 120
+        && data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 100
+        && data.amountIqd is int && data.amountIqd == 10000
+        && data.targetCardNumber is string && data.targetCardNumber == '9227751154'
+        && data.targetCardHolder is string && data.targetCardHolder == 'ALI HASAN ABD'
+        && (!('senderName' in data) || (data.senderName is string && data.senderName.size() <= 100))
+        && (!('senderCardOrPhone' in data) || (data.senderCardOrPhone is string && data.senderCardOrPhone.size() <= 60))
+        && data.transferReference is string && data.transferReference.size() >= 3 && data.transferReference.size() <= 80
+        && (!('receiptImageUrl' in data) || (data.receiptImageUrl is string && data.receiptImageUrl.size() <= 120000))
+        && (!('billingMonthLabel' in data) || (data.billingMonthLabel is string && data.billingMonthLabel.size() <= 30))
+        && data.status in ['PENDING_VERIFICATION', 'APPROVED', 'REJECTED']
+        && (!('adminNote' in data) || (data.adminNote is string && data.adminNote.size() <= 400))
+        && (!('reviewedByUid' in data) || (data.reviewedByUid is string && data.reviewedByUid.size() <= 128))
+        && isValidTimestamp(data.createdAt)
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    match /merchant_subscriptions/{paymentId} {
+      allow get: if isValidId(paymentId) && isSignedIn() && (existing().ownerUid == request.auth.uid || isStaff());
+      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isStaff());
+      allow create: if isValidId(paymentId) && isSignedIn()
+        && incoming().ownerUid == request.auth.uid
+        && incoming().status == 'PENDING_VERIFICATION'
+        && incoming().keys().hasAll(['merchantId', 'ownerUid', 'storeName', 'ownerName', 'amountIqd', 'targetCardNumber', 'targetCardHolder', 'transferReference', 'status', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['merchantId', 'ownerUid', 'storeName', 'ownerName', 'amountIqd', 'targetCardNumber', 'targetCardHolder', 'senderName', 'senderCardOrPhone', 'transferReference', 'receiptImageUrl', 'billingMonthLabel', 'status', 'adminNote', 'reviewedByUid', 'createdAt', 'updatedAt'])
+        && isValidMerchantSubscriptionPayment(incoming());
+      allow update: if isValidId(paymentId)
+        && hasStaffRole(['SUPER_ADMIN', 'ADMIN', 'MERCHANT_MANAGER', 'FINANCE_MANAGER'])
+        && isValidMerchantSubscriptionPayment(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().merchantId == existing().merchantId
+        && incoming().amountIqd == existing().amountIqd
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'reviewedByUid', 'updatedAt']);
       allow delete: if false;
     }
   }

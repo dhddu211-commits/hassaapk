@@ -105,6 +105,13 @@
         "ratingAvg": { "type": "number" },
         "ratingCount": { "type": "integer" },
         "commissionPercent": { "type": "number" },
+        "subscriptionStatus": { "type": "string", "enum": ["UNPAID", "PENDING_VERIFICATION", "ACTIVE", "EXPIRED", "REJECTED"] },
+        "subscriptionFeeIqd": { "type": "integer" },
+        "subscriptionExpiresAtMs": { "type": "integer" },
+        "subscriptionPaidMonths": { "type": "integer" },
+        "subscriptionLastRef": { "type": "string" },
+        "subscriptionLastReceiptUrl": { "type": "string" },
+        "subscriptionNote": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -314,6 +321,31 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["serviceEnabled", "defaultCommissionPercent", "captainSharePercent", "updatedByUid", "updatedAt"]
+    },
+    "MerchantSubscriptionPayment": {
+      "title": "MerchantSubscriptionPayment",
+      "description": "Monthly 10,000 IQD MasterCard subscription payment submitted by a merchant.",
+      "type": "object",
+      "properties": {
+        "merchantId": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "storeName": { "type": "string" },
+        "ownerName": { "type": "string" },
+        "amountIqd": { "type": "integer" },
+        "targetCardNumber": { "type": "string" },
+        "targetCardHolder": { "type": "string" },
+        "senderName": { "type": "string" },
+        "senderCardOrPhone": { "type": "string" },
+        "transferReference": { "type": "string" },
+        "receiptImageUrl": { "type": "string" },
+        "billingMonthLabel": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING_VERIFICATION", "APPROVED", "REJECTED"] },
+        "adminNote": { "type": "string" },
+        "reviewedByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["merchantId", "ownerUid", "storeName", "ownerName", "amountIqd", "targetCardNumber", "targetCardHolder", "transferReference", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -368,6 +400,10 @@
     "/platform_config/{configId}": {
       "schema": { "$ref": "#/entities/PlatformSettings" },
       "description": "Global platform controls and version policies."
+    },
+    "/merchant_subscriptions/{paymentId}": {
+      "schema": { "$ref": "#/entities/MerchantSubscriptionPayment" },
+      "description": "Monthly 10,000 IQD Rafidain MasterCard subscription payments."
     }
   }
 }

@@ -1,9 +1,87 @@
 package com.hassa.shared.core
 
 import com.hassa.shared.models.AdminMember
+import com.hassa.shared.models.MerchantStore
 import java.text.NumberFormat
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToLong
+
+object HassaSubscriptionConfig {
+  const val MASTERCARD_NUMBER = "9227751154"
+  const val MASTERCARD_HOLDER = "ALI HASAN ABD"
+  const val BANK_NAME_AR = "مصرف الرافدين — ماستركارد"
+  const val BANK_NAME_EN = "Rafidain Bank — MasterCard"
+  const val MONTHLY_FEE_IQD = 10_000L
+  const val CYCLE_DAYS = 30L
+  const val DAY_MS = 24L * 60L * 60L * 1000L
+  const val CYCLE_DURATION_MS = CYCLE_DAYS * DAY_MS
+  const val RENEWAL_WARNING_DAYS = 5
+}
+
+object HassaSubscriptionEngine {
+  fun effectiveStatus(
+    store: MerchantStore?,
+    nowMs: Long = System.currentTimeMillis(),
+  ): MerchantSubscriptionStatus {
+    if (store == null) return MerchantSubscriptionStatus.UNPAID
+    val raw = MerchantSubscriptionStatus.fromRaw(store.subscriptionStatus)
+    return if (raw == MerchantSubscriptionStatus.ACTIVE) {
+      if (store.subscriptionExpiresAtMs > 0L && nowMs <= store.subscriptionExpiresAtMs) {
+        MerchantSubscriptionStatus.ACTIVE
+      } else {
+        MerchantSubscriptionStatus.EXPIRED
+      }
+    } else {
+      raw
+    }
+  }
+
+  fun isSubscriptionActive(
+    store: MerchantStore?,
+    nowMs: Long = System.currentTimeMillis(),
+  ): Boolean = effectiveStatus(store, nowMs) == MerchantSubscriptionStatus.ACTIVE
+
+  fun canStoreOperate(
+    store: MerchantStore?,
+    nowMs: Long = System.currentTimeMillis(),
+  ): Boolean = store != null &&
+    store.approvalStatus == ApprovalStatus.APPROVED.name &&
+    isSubscriptionActive(store, nowMs)
+
+  fun daysRemaining(
+    store: MerchantStore?,
+    nowMs: Long = System.currentTimeMillis(),
+  ): Int {
+    if (store == null || store.subscriptionExpiresAtMs <= nowMs) return 0
+    val remainingMs = store.subscriptionExpiresAtMs - nowMs
+    return ((remainingMs + HassaSubscriptionConfig.DAY_MS - 1L) / HassaSubscriptionConfig.DAY_MS)
+      .toInt()
+      .coerceAtLeast(0)
+  }
+
+  fun isRenewalDueSoon(
+    store: MerchantStore?,
+    nowMs: Long = System.currentTimeMillis(),
+  ): Boolean {
+    if (!isSubscriptionActive(store, nowMs)) return false
+    return daysRemaining(store, nowMs) <= HassaSubscriptionConfig.RENEWAL_WARNING_DAYS
+  }
+
+  fun nextExpiryAfterPayment(
+    currentExpiresAtMs: Long,
+    nowMs: Long = System.currentTimeMillis(),
+  ): Long {
+    val base = maxOf(nowMs, currentExpiresAtMs)
+    return base + HassaSubscriptionConfig.CYCLE_DURATION_MS
+  }
+
+  fun currentBillingMonthLabel(nowMs: Long = System.currentTimeMillis()): String {
+    val fmt = SimpleDateFormat("yyyy-MM", Locale.US)
+    return fmt.format(Date(nowMs))
+  }
+}
 
 data class OrderPricingBreakdown(
   val subtotalIqd: Long,
@@ -112,6 +190,11 @@ object HassaValidation {
     ownerName.trim().length !in 1..100 -> "اسم صاحب النشاط مطلوب"
     phone.trim().length !in 5..30 -> "رقم الهاتف غير صالح"
     address.trim().length !in 1..200 -> "عنوان المتجر مطلوب"
+    else -> null
+  }
+
+  fun validateSubscriptionPaymentInput(transferReference: String): String? = when {
+    transferReference.trim().length !in 3..80 -> "أدخل رقم إشعار أو مرجع التحويل على الماستركارد (3 أحرف على الأقل)"
     else -> null
   }
 

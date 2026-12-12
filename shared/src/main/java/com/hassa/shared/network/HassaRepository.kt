@@ -14,7 +14,10 @@ import com.hassa.shared.core.CustomRequestStatus
 import com.hassa.shared.core.HassaPricingEngine
 import com.hassa.shared.core.HassaRbacEngine
 import com.hassa.shared.core.HassaRole
+import com.hassa.shared.core.HassaSubscriptionConfig
+import com.hassa.shared.core.HassaSubscriptionEngine
 import com.hassa.shared.core.HassaValidation
+import com.hassa.shared.core.MerchantSubscriptionStatus
 import com.hassa.shared.core.NinevehZone
 import com.hassa.shared.core.OperationType
 import com.hassa.shared.core.OrderStatus
@@ -28,6 +31,7 @@ import com.hassa.shared.models.CustomRequest
 import com.hassa.shared.models.HassaOrder
 import com.hassa.shared.models.MerchantOffer
 import com.hassa.shared.models.MerchantStore
+import com.hassa.shared.models.MerchantSubscriptionPayment
 import com.hassa.shared.models.PlatformSettings
 import com.hassa.shared.models.ProductItem
 import com.hassa.shared.models.SettlementRecord
@@ -291,7 +295,10 @@ class HassaRepository(
       val payload = store.copy(
         ownerUid = uid,
         logoUrl = store.logoUrl.trim().take(120_000),
+        openNow = false,
         approvalStatus = if (forceApproved) ApprovalStatus.APPROVED.name else ApprovalStatus.PENDING.name,
+        subscriptionStatus = MerchantSubscriptionStatus.UNPAID.name,
+        subscriptionFeeIqd = HassaSubscriptionConfig.MONTHLY_FEE_IQD,
       ).toCreateMap()
       docRef.set(payload).await()
       Result.success(docRef.id)
@@ -299,6 +306,217 @@ class HassaRepository(
       throw e
     } catch (e: Exception) {
       handleFirestoreError(e, OperationType.CREATE, "merchants")
+      Result.failure(e)
+    }
+  }
+
+  suspend fun registerMerchantStoreWithSubscription(
+    store: MerchantStore,
+    senderName: String,
+    senderCardOrPhone: String,
+    transferReference: String,
+    receiptImageUrl: String = "",
+  ): Result<String> {
+    return try {
+      val uid = requireUserId()
+      val storeErr = HassaValidation.validateStoreInput(store.storeName, store.ownerName, store.phone, store.address)
+      if (storeErr != null) return Result.failure(IllegalArgumentException(storeErr))
+      val payErr = HassaValidation.validateSubscriptionPaymentInput(transferReference)
+      if (payErr != null) return Result.failure(IllegalArgumentException(payErr))
+
+      val storeRef = db.collection("merchants").document()
+      val payRef = db.collection("merchant_subscriptions").document()
+      val cleanRef = transferReference.trim().take(80)
+      val cleanReceipt = receiptImageUrl.trim().take(120_000)
+
+      val storeMap = store.copy(
+        ownerUid = uid,
+        logoUrl = store.logoUrl.trim().take(120_000),
+        openNow = false,
+        approvalStatus = ApprovalStatus.PENDING.name,
+        subscriptionStatus = MerchantSubscriptionStatus.PENDING_VERIFICATION.name,
+        subscriptionFeeIqd = HassaSubscriptionConfig.MONTHLY_FEE_IQD,
+        subscriptionExpiresAtMs = 0L,
+        subscriptionPaidMonths = 0,
+        subscriptionLastRef = cleanRef,
+        subscriptionLastReceiptUrl = cleanReceipt,
+        subscriptionNote = "تم تقديم وصل الاشتراك الشهري (10,000 د.ع) عبر ماستركارد الرافدين ${HassaSubscriptionConfig.MASTERCARD_NUMBER}",
+      ).toCreateMap()
+
+      val paymentMap = MerchantSubscriptionPayment(
+        merchantId = storeRef.id,
+        ownerUid = uid,
+        storeName = store.storeName.trim().take(120),
+        ownerName = store.ownerName.trim().take(100),
+        amountIqd = HassaSubscriptionConfig.MONTHLY_FEE_IQD,
+        targetCardNumber = HassaSubscriptionConfig.MASTERCARD_NUMBER,
+        targetCardHolder = HassaSubscriptionConfig.MASTERCARD_HOLDER,
+        senderName = senderName.trim().take(100),
+        senderCardOrPhone = senderCardOrPhone.trim().take(60),
+        transferReference = cleanRef,
+        receiptImageUrl = cleanReceipt,
+        billingMonthLabel = HassaSubscriptionEngine.currentBillingMonthLabel(),
+        status = "PENDING_VERIFICATION",
+      ).toCreateMap()
+
+      val batch = db.batch()
+      batch.set(storeRef, storeMap)
+      batch.set(payRef, paymentMap)
+      batch.commit().await()
+      Result.success(storeRef.id)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.CREATE, "merchants")
+      Result.failure(e)
+    }
+  }
+
+  fun observeMyMerchantSubscriptions(ownerUid: String): Flow<List<MerchantSubscriptionPayment>> =
+    db.collection("merchant_subscriptions")
+      .whereEqualTo("ownerUid", ownerUid)
+      .snapshots()
+      .map { snap ->
+        snap.toObjects(MerchantSubscriptionPayment::class.java, ServerTimestampBehavior.ESTIMATE)
+          .sortedByDescending { it.createdAt?.seconds ?: 0L }
+      }
+      .guardFirestoreErrors(OperationType.LIST, "merchant_subscriptions", ownerUid)
+
+  fun observeAllMerchantSubscriptionsForStaff(): Flow<List<MerchantSubscriptionPayment>> =
+    db.collection("merchant_subscriptions")
+      .snapshots()
+      .map { snap ->
+        snap.toObjects(MerchantSubscriptionPayment::class.java, ServerTimestampBehavior.ESTIMATE)
+          .sortedByDescending { it.createdAt?.seconds ?: 0L }
+      }
+      .guardFirestoreErrors(OperationType.LIST, "merchant_subscriptions")
+
+  suspend fun submitMerchantSubscriptionPayment(
+    merchantId: String,
+    storeName: String,
+    ownerName: String,
+    senderName: String,
+    senderCardOrPhone: String,
+    transferReference: String,
+    receiptImageUrl: String = "",
+    keepActiveIfValid: Boolean = false,
+  ): Result<String> {
+    return try {
+      val uid = requireUserId()
+      val payErr = HassaValidation.validateSubscriptionPaymentInput(transferReference)
+      if (payErr != null) return Result.failure(IllegalArgumentException(payErr))
+      require(HassaValidation.isValidId(merchantId)) { "معرّف المتجر غير صالح" }
+
+      val payRef = db.collection("merchant_subscriptions").document()
+      val storeRef = db.collection("merchants").document(merchantId)
+      val cleanRef = transferReference.trim().take(80)
+      val cleanReceipt = receiptImageUrl.trim().take(120_000)
+
+      val paymentMap = MerchantSubscriptionPayment(
+        merchantId = merchantId,
+        ownerUid = uid,
+        storeName = storeName.trim().take(120),
+        ownerName = ownerName.trim().take(100),
+        amountIqd = HassaSubscriptionConfig.MONTHLY_FEE_IQD,
+        targetCardNumber = HassaSubscriptionConfig.MASTERCARD_NUMBER,
+        targetCardHolder = HassaSubscriptionConfig.MASTERCARD_HOLDER,
+        senderName = senderName.trim().take(100),
+        senderCardOrPhone = senderCardOrPhone.trim().take(60),
+        transferReference = cleanRef,
+        receiptImageUrl = cleanReceipt,
+        billingMonthLabel = HassaSubscriptionEngine.currentBillingMonthLabel(),
+        status = "PENDING_VERIFICATION",
+      ).toCreateMap()
+
+      val storeUpdates = mutableMapOf<String, Any>(
+        "subscriptionLastRef" to cleanRef,
+        "subscriptionLastReceiptUrl" to cleanReceipt,
+        "subscriptionNote" to "تم إرسال وصل التجديد الشهري (10,000 د.ع) للمراجعة",
+        "updatedAt" to FieldValue.serverTimestamp(),
+      )
+      if (!keepActiveIfValid) {
+        storeUpdates["subscriptionStatus"] = MerchantSubscriptionStatus.PENDING_VERIFICATION.name
+        storeUpdates["openNow"] = false
+      }
+
+      val batch = db.batch()
+      batch.set(payRef, paymentMap)
+      batch.update(storeRef, storeUpdates)
+      batch.commit().await()
+      Result.success(payRef.id)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.CREATE, "merchant_subscriptions")
+      Result.failure(e)
+    }
+  }
+
+  suspend fun reviewMerchantSubscriptionPayment(
+    paymentId: String,
+    merchantId: String,
+    approved: Boolean,
+    adminNote: String = "",
+  ): Result<Unit> {
+    return try {
+      val uid = requireUserId()
+      val storeRef = db.collection("merchants").document(merchantId)
+      val payRef = db.collection("merchant_subscriptions").document(paymentId)
+      val storeSnap = storeRef.get().await()
+      val existingExpires = storeSnap.getLong("subscriptionExpiresAtMs") ?: 0L
+      val existingMonths = (storeSnap.getLong("subscriptionPaidMonths") ?: 0L).toInt()
+      val existingApproval = storeSnap.getString("approvalStatus") ?: ApprovalStatus.PENDING.name
+      val now = System.currentTimeMillis()
+      val nextExpires = HassaSubscriptionEngine.nextExpiryAfterPayment(existingExpires, now)
+
+      val batch = db.batch()
+      batch.update(
+        payRef,
+        mapOf(
+          "status" to if (approved) "APPROVED" else "REJECTED",
+          "adminNote" to adminNote.trim().take(400),
+          "reviewedByUid" to uid,
+          "updatedAt" to FieldValue.serverTimestamp(),
+        ),
+      )
+      val storeUpdates = if (approved) {
+        mutableMapOf<String, Any>(
+          "subscriptionStatus" to MerchantSubscriptionStatus.ACTIVE.name,
+          "subscriptionFeeIqd" to HassaSubscriptionConfig.MONTHLY_FEE_IQD,
+          "subscriptionExpiresAtMs" to nextExpires,
+          "subscriptionPaidMonths" to (existingMonths + 1),
+          "subscriptionNote" to adminNote.trim().ifBlank { "تم تأكيد اشتراك 10,000 د.ع وتفعيل المتجر لمدة 30 يوماً" },
+          "updatedAt" to FieldValue.serverTimestamp(),
+        ).apply {
+          if (existingApproval == ApprovalStatus.PENDING.name) {
+            put("approvalStatus", ApprovalStatus.APPROVED.name)
+            put("openNow", true)
+          }
+        }
+      } else {
+        mutableMapOf<String, Any>(
+          "subscriptionStatus" to MerchantSubscriptionStatus.REJECTED.name,
+          "openNow" to false,
+          "subscriptionNote" to adminNote.trim().ifBlank { "لم يتم التحقق من حوالة الماستركارد (10,000 د.ع)" },
+          "updatedAt" to FieldValue.serverTimestamp(),
+        )
+      }
+      batch.update(storeRef, storeUpdates)
+      batch.commit().await()
+
+      writeAuditLog(
+        actorUid = uid,
+        actorRole = "FINANCE_MANAGER",
+        action = "REVIEW_MERCHANT_SUBSCRIPTION",
+        targetCollection = "merchant_subscriptions",
+        targetId = paymentId,
+        afterSummary = if (approved) "تفعيل اشتراك شهري 10,000 د.ع لمتجر $merchantId" else "رفض حوالة اشتراك $merchantId",
+      )
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, "merchant_subscriptions/$paymentId")
       Result.failure(e)
     }
   }

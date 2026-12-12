@@ -245,7 +245,7 @@ test("Merchant Parent Gate, Product creation, Order lifecycle & Terminal State L
     email_verified: true,
   }).firestore();
 
-  // Merchant creates store (PENDING)
+  // Merchant creates store (PENDING & locked until monthly subscription is verified)
   await assertSucceeds(
     merchantDb.collection("merchants").doc("merch_1").set({
       ownerUid: MERCHANT_UID,
@@ -255,8 +255,12 @@ test("Merchant Parent Gate, Product creation, Order lifecycle & Terminal State L
       zoneId: "qayyarah",
       address: "الشارع العام - القيارة",
       phone: "07711112222",
-      openNow: true,
+      openNow: false,
       approvalStatus: "PENDING",
+      subscriptionStatus: "UNPAID",
+      subscriptionFeeIqd: 10000,
+      subscriptionExpiresAtMs: 0,
+      subscriptionPaidMonths: 0,
       createdAt: pastTs(),
       updatedAt: pastTs(),
     })
@@ -469,8 +473,12 @@ test("Product imageUrl upload/update, CustomRequest photoUrl limits, and Custome
       zoneId: "qayyarah",
       address: "القيارة - المركز",
       phone: "07700001111",
-      openNow: true,
+      openNow: false,
       approvalStatus: "PENDING",
+      subscriptionStatus: "UNPAID",
+      subscriptionFeeIqd: 10000,
+      subscriptionExpiresAtMs: 0,
+      subscriptionPaidMonths: 0,
       createdAt: pastTs(),
       updatedAt: pastTs(),
     })
@@ -597,3 +605,156 @@ test("Product imageUrl upload/update, CustomRequest photoUrl limits, and Custome
   );
 });
 
+test("Merchant mandatory monthly subscription (10,000 IQD on MasterCard 9227751154) & store opening lock", async () => {
+  const merchantDb = testEnv.authenticatedContext(MERCHANT_UID).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const superAdminDb = testEnv.authenticatedContext(SUPER_ADMIN_UID, {
+    email: SUPER_ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
+
+  // Merchant CANNOT bypass payment on store creation with openNow=true or ACTIVE subscription
+  await assertFails(
+    merchantDb.collection("merchants").doc("merch_bypass").set({
+      ownerUid: MERCHANT_UID,
+      ownerName: "تاجر متجاوز",
+      storeName: "متجر بدون دفع",
+      categoryId: "restaurants",
+      zoneId: "qayyarah",
+      address: "القيارة",
+      phone: "07701230000",
+      openNow: true,
+      approvalStatus: "PENDING",
+      subscriptionStatus: "ACTIVE",
+      subscriptionFeeIqd: 10000,
+      subscriptionExpiresAtMs: Date.now() + 2592000000,
+      subscriptionPaidMonths: 1,
+      createdAt: pastTs(),
+      updatedAt: pastTs(),
+    })
+  );
+
+  // Merchant registers store properly (locked, PENDING_VERIFICATION) + submits 10,000 IQD payment
+  await assertSucceeds(
+    merchantDb.collection("merchants").doc("merch_sub_1").set({
+      ownerUid: MERCHANT_UID,
+      ownerName: "أبو كرم",
+      storeName: "أفران القيارة",
+      categoryId: "restaurants",
+      zoneId: "qayyarah",
+      address: "القيارة - الشارع العام",
+      phone: "07719990000",
+      openNow: false,
+      approvalStatus: "PENDING",
+      subscriptionStatus: "PENDING_VERIFICATION",
+      subscriptionFeeIqd: 10000,
+      subscriptionExpiresAtMs: 0,
+      subscriptionPaidMonths: 0,
+      subscriptionLastRef: "MC-778899",
+      createdAt: pastTs(),
+      updatedAt: pastTs(),
+    })
+  );
+
+  await assertSucceeds(
+    merchantDb.collection("merchant_subscriptions").doc("pay_1").set({
+      merchantId: "merch_sub_1",
+      ownerUid: MERCHANT_UID,
+      storeName: "أفران القيارة",
+      ownerName: "أبو كرم",
+      amountIqd: 10000,
+      targetCardNumber: "9227751154",
+      targetCardHolder: "ALI HASAN ABD",
+      senderName: "أبو كرم",
+      transferReference: "MC-778899",
+      billingMonthLabel: "2026-12",
+      status: "PENDING_VERIFICATION",
+      createdAt: pastTs(),
+      updatedAt: pastTs(),
+    })
+  );
+
+  // Reject wrong fee or wrong MasterCard target
+  await assertFails(
+    merchantDb.collection("merchant_subscriptions").doc("pay_bad_amt").set({
+      merchantId: "merch_sub_1",
+      ownerUid: MERCHANT_UID,
+      storeName: "أفران القيارة",
+      ownerName: "أبو كرم",
+      amountIqd: 5000,
+      targetCardNumber: "9227751154",
+      targetCardHolder: "ALI HASAN ABD",
+      transferReference: "MC-1234",
+      status: "PENDING_VERIFICATION",
+      createdAt: pastTs(),
+      updatedAt: pastTs(),
+    })
+  );
+
+  await assertFails(
+    merchantDb.collection("merchant_subscriptions").doc("pay_bad_card").set({
+      merchantId: "merch_sub_1",
+      ownerUid: MERCHANT_UID,
+      storeName: "أفران القيارة",
+      ownerName: "أبو كرم",
+      amountIqd: 10000,
+      targetCardNumber: "1111222233",
+      targetCardHolder: "ALI HASAN ABD",
+      transferReference: "MC-1234",
+      status: "PENDING_VERIFICATION",
+      createdAt: pastTs(),
+      updatedAt: pastTs(),
+    })
+  );
+
+  // Merchant CANNOT self-approve payment, self-activate subscription, or flip openNow=true before activation
+  await assertFails(
+    merchantDb.collection("merchant_subscriptions").doc("pay_1").update({
+      status: "APPROVED",
+      updatedAt: pastTs(900),
+    })
+  );
+  await assertFails(
+    merchantDb.collection("merchants").doc("merch_sub_1").update({
+      subscriptionStatus: "ACTIVE",
+      updatedAt: pastTs(900),
+    })
+  );
+  await assertFails(
+    merchantDb.collection("merchants").doc("merch_sub_1").update({
+      openNow: true,
+      updatedAt: pastTs(900),
+    })
+  );
+
+  // Other customer cannot read merchant_subscriptions
+  await assertFails(aliceDb.collection("merchant_subscriptions").doc("pay_1").get());
+
+  // Super Admin verifies transfer and activates store for 30 days
+  const thirtyDaysLater = Date.now() + 30 * 24 * 60 * 60 * 1000;
+  await assertSucceeds(
+    superAdminDb.collection("merchant_subscriptions").doc("pay_1").update({
+      status: "APPROVED",
+      adminNote: "تم التحقق من وصل 10,000 د.ع",
+      reviewedByUid: SUPER_ADMIN_UID,
+      updatedAt: pastTs(700),
+    })
+  );
+  await assertSucceeds(
+    superAdminDb.collection("merchants").doc("merch_sub_1").update({
+      approvalStatus: "APPROVED",
+      subscriptionStatus: "ACTIVE",
+      subscriptionExpiresAtMs: thirtyDaysLater,
+      subscriptionPaidMonths: 1,
+      updatedAt: pastTs(700),
+    })
+  );
+
+  // Now merchant CAN open store
+  await assertSucceeds(
+    merchantDb.collection("merchants").doc("merch_sub_1").update({
+      openNow: true,
+      updatedAt: pastTs(500),
+    })
+  );
+});

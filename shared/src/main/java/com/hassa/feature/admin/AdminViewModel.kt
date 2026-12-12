@@ -18,6 +18,7 @@ import com.hassa.shared.models.CaptainProfile
 import com.hassa.shared.models.CustomRequest
 import com.hassa.shared.models.HassaOrder
 import com.hassa.shared.models.MerchantStore
+import com.hassa.shared.models.MerchantSubscriptionPayment
 import com.hassa.shared.models.PlatformSettings
 import com.hassa.shared.models.SettlementRecord
 import com.hassa.shared.models.SupportTicket
@@ -111,6 +112,9 @@ class AdminViewModel(
   val allMerchantsState: StateFlow<UiState<List<MerchantStore>>> =
     observeStaffList("merchants", "تعذر تحميل المتاجر") { repository.observeAllMerchantsForStaff() }
 
+  val allSubscriptionsState: StateFlow<UiState<List<MerchantSubscriptionPayment>>> =
+    observeStaffList("merchant_subscriptions", "تعذر تحميل اشتراكات التجار") { repository.observeAllMerchantSubscriptionsForStaff() }
+
   val allCaptainsState: StateFlow<UiState<List<CaptainProfile>>> =
     observeStaffList("captains", "تعذر تحميل الكباتن") { repository.observeAllCaptainsForStaff() }
 
@@ -181,6 +185,14 @@ class AdminViewModel(
   fun approveMerchant(merchantId: String, status: ApprovalStatus, commissionPercent: Double?) {
     runAction("تم تحديث حالة المتجر (${status.labelAr})") {
       repository.updateMerchantApproval(merchantId, status, commissionPercent)
+    }
+  }
+
+  fun reviewMerchantSubscription(paymentId: String, merchantId: String, approved: Boolean, adminNote: String) {
+    runAction(
+      if (approved) "تم تأكيد الدفع (10,000 د.ع) وتفعيل اشتراك المتجر لمدة 30 يوماً" else "تم رفض حوالة الاشتراك وإبلاغ التاجر",
+    ) {
+      repository.reviewMerchantSubscriptionPayment(paymentId, merchantId, approved, adminNote)
     }
   }
 

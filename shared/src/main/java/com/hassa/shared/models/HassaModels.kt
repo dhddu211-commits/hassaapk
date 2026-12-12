@@ -137,11 +137,18 @@ data class MerchantStore(
   val description: String = "",
   val workingHours: String = "08:00 - 23:30",
   val logoUrl: String = "",
-  val openNow: Boolean = true,
+  val openNow: Boolean = false,
   val approvalStatus: String = "PENDING",
   val ratingAvg: Double = 4.8,
   val ratingCount: Long = 0L,
   val commissionPercent: Double = 12.0,
+  val subscriptionStatus: String = "UNPAID",
+  val subscriptionFeeIqd: Long = 10_000L,
+  val subscriptionExpiresAtMs: Long = 0L,
+  val subscriptionPaidMonths: Int = 0,
+  val subscriptionLastRef: String = "",
+  val subscriptionLastReceiptUrl: String = "",
+  val subscriptionNote: String = "",
   @ServerTimestamp val createdAt: Timestamp? = null,
   @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
@@ -161,6 +168,13 @@ data class MerchantStore(
     "ratingAvg" to ratingAvg,
     "ratingCount" to ratingCount,
     "commissionPercent" to commissionPercent,
+    "subscriptionStatus" to subscriptionStatus,
+    "subscriptionFeeIqd" to subscriptionFeeIqd,
+    "subscriptionExpiresAtMs" to subscriptionExpiresAtMs,
+    "subscriptionPaidMonths" to subscriptionPaidMonths,
+    "subscriptionLastRef" to subscriptionLastRef.takeIf { it.isNotBlank() },
+    "subscriptionLastReceiptUrl" to subscriptionLastReceiptUrl.takeIf { it.isNotBlank() },
+    "subscriptionNote" to subscriptionNote.takeIf { it.isNotBlank() },
     "createdAt" to FieldValue.serverTimestamp(),
     "updatedAt" to FieldValue.serverTimestamp(),
   ).filterValues { it != null } as Map<String, Any>
@@ -494,6 +508,49 @@ data class PlatformSettings(
   val updatedByUid: String = "",
   @ServerTimestamp val updatedAt: Timestamp? = null,
 )
+
+@Keep
+@IgnoreExtraProperties
+data class MerchantSubscriptionPayment(
+  @DocumentId val id: String = "",
+  val merchantId: String = "",
+  val ownerUid: String = "",
+  val storeName: String = "",
+  val ownerName: String = "",
+  val amountIqd: Long = 10_000L,
+  val targetCardNumber: String = "9227751154",
+  val targetCardHolder: String = "ALI HASAN ABD",
+  val senderName: String = "",
+  val senderCardOrPhone: String = "",
+  val transferReference: String = "",
+  val receiptImageUrl: String = "",
+  val billingMonthLabel: String = "",
+  val status: String = "PENDING_VERIFICATION",
+  val adminNote: String = "",
+  val reviewedByUid: String = "",
+  @ServerTimestamp val createdAt: Timestamp? = null,
+  @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+  fun toCreateMap(): Map<String, Any> = mapOf(
+    "merchantId" to merchantId,
+    "ownerUid" to ownerUid,
+    "storeName" to storeName,
+    "ownerName" to ownerName,
+    "amountIqd" to amountIqd,
+    "targetCardNumber" to targetCardNumber,
+    "targetCardHolder" to targetCardHolder,
+    "senderName" to senderName.takeIf { it.isNotBlank() },
+    "senderCardOrPhone" to senderCardOrPhone.takeIf { it.isNotBlank() },
+    "transferReference" to transferReference,
+    "receiptImageUrl" to receiptImageUrl.takeIf { it.isNotBlank() },
+    "billingMonthLabel" to billingMonthLabel.takeIf { it.isNotBlank() },
+    "status" to status,
+    "adminNote" to adminNote.takeIf { it.isNotBlank() },
+    "reviewedByUid" to reviewedByUid.takeIf { it.isNotBlank() },
+    "createdAt" to FieldValue.serverTimestamp(),
+    "updatedAt" to FieldValue.serverTimestamp(),
+  ).filterValues { it != null } as Map<String, Any>
+}
 
 data class CartItem(
   val product: ProductItem,

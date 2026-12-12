@@ -172,6 +172,19 @@ enum class ApprovalStatus(val labelAr: String, val labelEn: String) {
   }
 }
 
+enum class MerchantSubscriptionStatus(val labelAr: String, val labelEn: String) {
+  UNPAID("غير مدفوع — مطلوب اشتراك", "Unpaid — Subscription Required"),
+  PENDING_VERIFICATION("بانتظار تأكيد الدفع", "Pending Verification"),
+  ACTIVE("نشط (مجدد شهرياً)", "Active (Monthly)"),
+  EXPIRED("منتهي — يتطلب التجديد الشهري", "Expired — Renewal Required"),
+  REJECTED("مرفوض — أعد إرسال الحوالة", "Rejected — Resubmit Payment");
+
+  companion object {
+    fun fromRaw(raw: String?): MerchantSubscriptionStatus =
+      entries.firstOrNull { it.name == raw } ?: UNPAID
+  }
+}
+
 enum class PaymentMethod(val labelAr: String, val labelEn: String) {
   CASH_ON_DELIVERY("الدفع عند الاستلام (نقداً)", "Cash on Delivery"),
   ZAIN_CASH("زين كاش", "ZainCash"),
@@ -217,6 +230,7 @@ fun formatPartnerRole(raw: String, isAr: Boolean): String = when (raw) {
 fun formatAuditAction(raw: String, isAr: Boolean): String = when (raw) {
   "UPSERT_ZONE" -> if (isAr) "تحديث منطقة والتسعيرة" else "Zone Updated"
   "UPDATE_MERCHANT_STATUS" -> if (isAr) "تحديث حالة متجر" else "Store Status Updated"
+  "REVIEW_MERCHANT_SUBSCRIPTION" -> if (isAr) "مراجعة اشتراك تاجر شهري" else "Merchant Subscription Reviewed"
   "QUOTE_CUSTOM_REQUEST" -> if (isAr) "تسعير طلب خاص" else "Custom Request Quoted"
   "UPDATE_CAPTAIN_APPROVAL" -> if (isAr) "تحديث اعتماد كابتن" else "Captain Approval Updated"
   "RESOLVE_TICKET" -> if (isAr) "معالجة تذكرة دعم" else "Ticket Resolved"
@@ -232,6 +246,7 @@ fun formatAuditAction(raw: String, isAr: Boolean): String = when (raw) {
 fun formatCollectionName(raw: String, isAr: Boolean): String = when (raw) {
   "zones" -> if (isAr) "مناطق نينوى" else "Zones"
   "merchants" -> if (isAr) "المتاجر" else "Stores"
+  "merchant_subscriptions" -> if (isAr) "اشتراكات التجار" else "Merchant Subscriptions"
   "orders" -> if (isAr) "الطلبات" else "Orders"
   "custom_requests" -> if (isAr) "الطلبات الخاصة" else "Custom Requests"
   "captains" -> if (isAr) "الكباتن" else "Captains"

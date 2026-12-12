@@ -205,7 +205,7 @@ class HassaNavigationVerificationTest {
     modules.forEach { mod ->
       val bgXml = File(root, "$mod/src/main/res/drawable/ic_launcher_background.xml")
       assertTrue("$mod missing ic_launcher_background.xml", bgXml.exists())
-      assertTrue("$mod background must use #FCB106", bgXml.readText().contains("#FCB106"))
+      assertTrue("$mod background must use #FFC801", bgXml.readText().contains("#FFC801"))
 
       val fgImg = File(root, "$mod/src/main/res/drawable/img_hassa_icon_fg.png")
       assertTrue("$mod missing img_hassa_icon_fg.png", fgImg.exists())
@@ -312,5 +312,49 @@ class HassaNavigationVerificationTest {
     val captainText = readFeatureFile("shared/src/main/java/com/hassa/feature/captain/CaptainScreens.kt")
     assertTrue(captainText.contains("HassaLiveDeliveryMapCard"))
     assertTrue(captainText.contains("observeLocationUpdates"))
+  }
+
+  @Test
+  fun merchantMonthlySubscriptionAndMasterCardGateAreWiredAcrossApps() {
+    assertEquals("9227751154", com.hassa.shared.core.HassaSubscriptionConfig.MASTERCARD_NUMBER)
+    assertEquals("ALI HASAN ABD", com.hassa.shared.core.HassaSubscriptionConfig.MASTERCARD_HOLDER)
+    assertEquals(10_000L, com.hassa.shared.core.HassaSubscriptionConfig.MONTHLY_FEE_IQD)
+    assertEquals(30L, com.hassa.shared.core.HassaSubscriptionConfig.CYCLE_DAYS)
+
+    val merchantText = readFeatureFile("shared/src/main/java/com/hassa/feature/merchant/MerchantScreens.kt")
+    assertTrue(merchantText.contains("MasterCardPaymentCard"))
+    assertTrue(merchantText.contains("registerStoreWithSubscription"))
+    assertTrue(merchantText.contains("onboarding_transfer_ref_input"))
+    assertTrue(merchantText.contains("renew_subscription_button"))
+
+    val adminText = readFeatureFile("shared/src/main/java/com/hassa/feature/admin/AdminScreens.kt")
+    assertTrue(adminText.contains("\"subscriptions\""))
+    assertTrue(adminText.contains("reviewMerchantSubscription"))
+    assertTrue(adminText.contains("HassaSubscriptionConfig.MASTERCARD_NUMBER"))
+
+    val notifEngineText = readFeatureFile("shared/src/main/java/com/hassa/shared/notifications/HassaNotificationEngine.kt")
+    assertTrue(notifEngineText.contains("0xFFFFC801"))
+    assertTrue(notifEngineText.contains("MerchantSubscriptionPayment"))
+
+    val merchantTracker = com.hassa.shared.notifications.HassaNotificationFeedTracker(
+      com.hassa.shared.core.HassaAppTarget.MERCHANT,
+      isAr = true,
+    )
+    merchantTracker.onMerchantStateUpdated(
+      context = null,
+      stores = listOf(
+        com.hassa.shared.models.MerchantStore(
+          id = "m_sub_test",
+          storeName = "مطعم نينوى",
+          subscriptionStatus = "UNPAID",
+        ),
+      ),
+      orders = emptyList(),
+      settlements = emptyList(),
+      subscriptions = emptyList(),
+    )
+    assertTrue(
+      merchantTracker.notifications.value.any { it.id == "mer_sub_due_m_sub_test_UNPAID" },
+    )
   }
 }

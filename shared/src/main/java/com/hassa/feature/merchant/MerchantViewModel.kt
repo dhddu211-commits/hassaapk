@@ -4,7 +4,10 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.hassa.shared.core.ApprovalStatus
 import com.hassa.shared.core.HassaCategory
+import com.hassa.shared.core.HassaSubscriptionConfig
+import com.hassa.shared.core.HassaSubscriptionEngine
 import com.hassa.shared.core.NinevehZone
 import com.hassa.shared.core.OrderStatus
 import com.hassa.shared.core.UiState
@@ -12,6 +15,7 @@ import com.hassa.shared.core.unwrapFirestoreMessage
 import com.hassa.shared.models.HassaOrder
 import com.hassa.shared.models.MerchantOffer
 import com.hassa.shared.models.MerchantStore
+import com.hassa.shared.models.MerchantSubscriptionPayment
 import com.hassa.shared.models.ProductItem
 import com.hassa.shared.models.SettlementRecord
 import com.hassa.shared.models.SupportTicket
@@ -107,6 +111,11 @@ class MerchantViewModel(
       repository.observeMySettlements(currentUserId)
     }
 
+  val subscriptionsState: StateFlow<UiState<List<MerchantSubscriptionPayment>>> =
+    observeWithRetry("subscriptions", "تعذر تحميل سجل الاشتراكات") {
+      repository.observeMyMerchantSubscriptions(currentUserId)
+    }
+
   val ticketsState: StateFlow<UiState<List<SupportTicket>>> =
     observeWithRetry("tickets", "تعذر تحميل التذاكر") {
       repository.observeMySupportTickets(currentUserId)
@@ -162,12 +171,83 @@ class MerchantViewModel(
           description = description.trim(),
           workingHours = workingHours.trim(),
           logoUrl = logoUrl.trim(),
-          openNow = true,
+          openNow = false,
         ),
       ).onSuccess {
-        _actionMessage.value = "تم تسجيل متجرك وإرساله لاعتماد الإدارة"
+        _actionMessage.value = "تم تسجيل متجرك — أكمل دفع الاشتراك الشهري (10,000 د.ع) لتفعيله"
       }.onFailure {
         _actionMessage.value = it.unwrapFirestoreMessage("تعذر تسجيل المتجر")
+      }
+      _isBusy.value = false
+    }
+  }
+
+  fun registerStoreWithSubscription(
+    ownerName: String,
+    storeName: String,
+    phone: String,
+    category: HassaCategory,
+    zone: NinevehZone,
+    address: String,
+    description: String,
+    workingHours: String,
+    logoUrl: String = "",
+    senderName: String = "",
+    senderCardOrPhone: String = "",
+    transferReference: String,
+    receiptImageUrl: String = "",
+  ) {
+    viewModelScope.launch {
+      _isBusy.value = true
+      repository.registerMerchantStoreWithSubscription(
+        store = MerchantStore(
+          ownerName = ownerName.trim(),
+          storeName = storeName.trim(),
+          phone = phone.trim(),
+          categoryId = category.id,
+          zoneId = zone.id,
+          address = address.trim(),
+          description = description.trim(),
+          workingHours = workingHours.trim(),
+          logoUrl = logoUrl.trim(),
+          openNow = false,
+        ),
+        senderName = senderName.ifBlank { ownerName.trim() },
+        senderCardOrPhone = senderCardOrPhone,
+        transferReference = transferReference,
+        receiptImageUrl = receiptImageUrl,
+      ).onSuccess {
+        _actionMessage.value = "تم تسجيل المتجر وإرسال حوالة الاشتراك الشهري (10,000 د.ع) للمراجعة والتفعيل"
+      }.onFailure {
+        _actionMessage.value = it.unwrapFirestoreMessage("تعذر إتمام تسجيل المتجر والاشتراك")
+      }
+      _isBusy.value = false
+    }
+  }
+
+  fun submitMonthlySubscription(
+    store: MerchantStore,
+    senderName: String,
+    senderCardOrPhone: String,
+    transferReference: String,
+    receiptImageUrl: String = "",
+  ) {
+    viewModelScope.launch {
+      _isBusy.value = true
+      val stillValid = HassaSubscriptionEngine.isSubscriptionActive(store)
+      repository.submitMerchantSubscriptionPayment(
+        merchantId = store.id,
+        storeName = store.storeName,
+        ownerName = store.ownerName,
+        senderName = senderName.ifBlank { store.ownerName },
+        senderCardOrPhone = senderCardOrPhone,
+        transferReference = transferReference,
+        receiptImageUrl = receiptImageUrl,
+        keepActiveIfValid = stillValid,
+      ).onSuccess {
+        _actionMessage.value = "تم إرسال وصل الاشتراك الشهري (10,000 د.ع) للمراجعة والتجديد 30 يوماً"
+      }.onFailure {
+        _actionMessage.value = it.unwrapFirestoreMessage("تعذر إرسال وصل الاشتراك")
       }
       _isBusy.value = false
     }
@@ -189,6 +269,15 @@ class MerchantViewModel(
 
   fun toggleStoreOpen(merchantId: String, openNow: Boolean) {
     viewModelScope.launch {
+      val store = (myStoresState.value as? UiState.Success)?.data?.firstOrNull { it.id == merchantId }
+      if (openNow && !HassaSubscriptionEngine.isSubscriptionActive(store)) {
+        _actionMessage.value = "لا يمكن فتح المتجر قبل دفع وتفعيل الاشتراك الشهري (10,000 د.ع على ماستركارد ${HassaSubscriptionConfig.MASTERCARD_NUMBER})"
+        return@launch
+      }
+      if (openNow && store?.approvalStatus != ApprovalStatus.APPROVED.name) {
+        _actionMessage.value = "المتجر بانتظار اعتماد الإدارة النهائي بعد مراجعة الاشتراك"
+        return@launch
+      }
       repository.updateMerchantOpenState(merchantId, openNow)
         .onSuccess { _actionMessage.value = if (openNow) "المتجر مفتوح الآن" else "تم إغلاق المتجر مؤقتاً" }
         .onFailure { _actionMessage.value = it.unwrapFirestoreMessage("تعذر تحديث حالة المتجر") }
@@ -282,6 +371,11 @@ class MerchantViewModel(
 
   fun updateOrderLifecycle(orderId: String, status: OrderStatus, openDispatch: Boolean) {
     viewModelScope.launch {
+      val store = (myStoresState.value as? UiState.Success)?.data?.firstOrNull()
+      if (status != OrderStatus.REJECTED && !HassaSubscriptionEngine.isSubscriptionActive(store)) {
+        _actionMessage.value = "اشتراك المتجر الشهري (10,000 د.ع) غير نشط أو منتهٍ — يرجى التجديد على ماستركارد ${HassaSubscriptionConfig.MASTERCARD_NUMBER}"
+        return@launch
+      }
       repository.updateOrderStatusByMerchant(orderId, status, openDispatch)
         .onSuccess { _actionMessage.value = "تم تحديث حالة الطلب: ${status.labelAr}" }
         .onFailure { _actionMessage.value = it.unwrapFirestoreMessage("تعذر تحديث الطلب") }
