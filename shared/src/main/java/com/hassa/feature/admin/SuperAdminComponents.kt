@@ -18,10 +18,12 @@ import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.GppGood
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PowerSettingsNew
+import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
@@ -45,14 +47,18 @@ import com.hassa.shared.core.HassaRbacEngine
 import com.hassa.shared.core.HassaRole
 import com.hassa.shared.core.NinevehZone
 import com.hassa.shared.core.OrderStatus
+import com.hassa.shared.core.PaymentMethod
 import com.hassa.shared.designsystem.BadgeTone
 import com.hassa.shared.designsystem.HassaCard
+import com.hassa.shared.designsystem.HassaCopyableCodeRow
 import com.hassa.shared.designsystem.HassaDestructiveButton
 import com.hassa.shared.designsystem.HassaPrimaryButton
+import com.hassa.shared.designsystem.HassaReceiptPreviewTile
 import com.hassa.shared.designsystem.HassaSecondaryButton
 import com.hassa.shared.designsystem.HassaSpacing
 import com.hassa.shared.designsystem.HassaStatusBadge
 import com.hassa.shared.designsystem.HassaTextField
+import com.hassa.shared.designsystem.HassaZoomedImageSpec
 import com.hassa.shared.designsystem.LocalHassaColors
 import com.hassa.shared.models.AdminMember
 import com.hassa.shared.models.CaptainProfile
@@ -291,12 +297,23 @@ fun ManageOrderDispatchDialog(
   order: HassaOrder,
   captains: List<CaptainProfile>,
   isBusy: Boolean,
+  isAr: Boolean = true,
+  onZoomImage: (HassaZoomedImageSpec) -> Unit = {},
+  onConfirmManualPayment: (confirmed: Boolean, adminNote: String) -> Unit = { _, _ -> },
   onDismiss: () -> Unit,
   onSave: (status: OrderStatus, dispatchOpen: Boolean, captainUid: String) -> Unit,
 ) {
   var selectedStatus by remember { mutableStateOf(OrderStatus.fromRaw(order.status)) }
   var dispatchOpen by remember { mutableStateOf(order.dispatchOpen) }
   var selectedCaptainUid by remember { mutableStateOf(order.captainUid) }
+  var paymentAdminNote by remember(order.id, order.paymentAdminNote) {
+    mutableStateOf(
+      order.paymentAdminNote.ifBlank {
+        "تمت مراجعة صورة الوصل وتأكيد وصول الحوالة يدوياً"
+      },
+    )
+  }
+  val paymentMethod = PaymentMethod.fromRaw(order.paymentMethod)
 
   val approvedCaptains = remember(captains) {
     captains.filter { it.approvalStatus == ApprovalStatus.APPROVED.name }
@@ -323,6 +340,75 @@ fun ManageOrderDispatchDialog(
       ) {
         Text("${order.merchantName} • ${order.customerName}", fontWeight = FontWeight.Bold)
         Text("العنوان: ${order.deliveryAddress}", style = MaterialTheme.typography.bodySmall)
+        Text("طريقة الدفع: ${if (isAr) paymentMethod.labelAr else paymentMethod.labelEn}", style = MaterialTheme.typography.bodySmall)
+        if (paymentMethod.isManualTransfer()) {
+          HorizontalDivider()
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Text("التحويل اليدوي بالماستركارد", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+            HassaStatusBadge(
+              text = if (order.paymentConfirmedByAdmin) "مؤكد من الإدارة ✓" else "بانتظار التأكيد",
+              tone = if (order.paymentConfirmedByAdmin) BadgeTone.SUCCESS else BadgeTone.WARNING,
+            )
+          }
+          if (order.transferReference.isNotBlank()) {
+            HassaCopyableCodeRow(
+              label = "مرجع الحوالة (من الزبون)",
+              code = order.transferReference,
+              isAr = isAr,
+            )
+          }
+          HassaReceiptPreviewTile(
+            imageSource = order.paymentReceiptUrl,
+            title = "صورة دليل الوصل المرفقة",
+            emptyHint = "لم يتم إرفاق صورة وصل لهذا الطلب",
+            isAr = isAr,
+            onClick = if (order.paymentReceiptUrl.isNotBlank()) {
+              {
+                onZoomImage(
+                  HassaZoomedImageSpec(
+                    imageSource = order.paymentReceiptUrl,
+                    title = "وصل الطلب • ${order.customerName}",
+                    subtitle = "${order.merchantName} • ${HassaPricingEngine.formatIqd(order.totalIqd, isAr)}",
+                    copyableCodes = listOfNotNull(
+                      order.transferReference.takeIf { it.isNotBlank() }?.let { "مرجع الحوالة" to it },
+                    ),
+                  ),
+                )
+              }
+            } else null,
+          )
+          HassaTextField(
+            value = paymentAdminNote,
+            onValueChange = { paymentAdminNote = it },
+            label = "ملاحظة تأكيد الدفع اليدوي",
+            singleLine = false,
+            testTag = "order_payment_admin_note_input",
+          )
+          if (!order.paymentConfirmedByAdmin) {
+            HassaPrimaryButton(
+              text = "تأكيد استلام الحوالة يدوياً",
+              icon = Icons.Default.Verified,
+              loading = isBusy,
+              enabled = !isBusy,
+              testTag = "confirm_order_manual_payment_button",
+              onClick = { onConfirmManualPayment(true, paymentAdminNote.trim()) },
+              modifier = Modifier.fillMaxWidth(),
+            )
+          } else {
+            HassaDestructiveButton(
+              text = "إلغاء تأكيد الحوالة وإعادتها للمراجعة",
+              enabled = !isBusy,
+              testTag = "revoke_order_manual_payment_button",
+              onClick = { onConfirmManualPayment(false, paymentAdminNote.trim()) },
+              modifier = Modifier.fillMaxWidth(),
+            )
+          }
+          HorizontalDivider()
+        }
         Text("حالة الطلب", style = MaterialTheme.typography.labelLarge)
         FlowRow(
           horizontalArrangement = Arrangement.spacedBy(6.dp),

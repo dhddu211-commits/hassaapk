@@ -210,4 +210,99 @@ class HassaEcosystemTest {
     assertTrue(adminSubNotif!!.body.contains(payCode))
     assertTrue(adminSubNotif.body.contains("صورة الوصل"))
   }
+
+  @Test
+  fun manualCardPaymentAndCustomerReceiptVerificationWorkEndToEnd() {
+    val checkoutMethods = com.hassa.shared.core.PaymentMethod.checkoutOptions()
+    assertEquals(
+      listOf(
+        com.hassa.shared.core.PaymentMethod.CASH_ON_DELIVERY,
+        com.hassa.shared.core.PaymentMethod.MASTERCARD_MANUAL,
+      ),
+      checkoutMethods,
+    )
+    assertFalse(com.hassa.shared.core.PaymentMethod.CASH_ON_DELIVERY.isManualTransfer())
+    assertTrue(com.hassa.shared.core.PaymentMethod.MASTERCARD_MANUAL.isManualTransfer())
+
+    assertNotNull(HassaValidation.validateManualSubscriptionReceipt("12", "data:image/jpeg;base64,ok"))
+    assertNotNull(HassaValidation.validateManualSubscriptionReceipt("MC-1234", ""))
+    assertNull(HassaValidation.validateManualSubscriptionReceipt("MC-1234", "data:image/jpeg;base64,ok"))
+
+    assertNull(
+      HassaValidation.validateOrderManualPayment(
+        com.hassa.shared.core.PaymentMethod.CASH_ON_DELIVERY,
+        "",
+        "",
+      ),
+    )
+    assertNotNull(
+      HassaValidation.validateOrderManualPayment(
+        com.hassa.shared.core.PaymentMethod.MASTERCARD_MANUAL,
+        "MC-5566",
+        "",
+      ),
+    )
+    assertNull(
+      HassaValidation.validateOrderManualPayment(
+        com.hassa.shared.core.PaymentMethod.MASTERCARD_MANUAL,
+        "MC-5566",
+        "data:image/jpeg;base64,receipt",
+      ),
+    )
+
+    val manualOrder = com.hassa.shared.models.HassaOrder(
+      id = "ord_manual_1",
+      customerUid = "cust_1",
+      customerName = "زينب الموصل",
+      merchantId = "mer_1",
+      merchantName = "مطعم القيارة",
+      merchantOwnerUid = "own_1",
+      deliveryAddress = "القيارة",
+      paymentMethod = com.hassa.shared.core.PaymentMethod.MASTERCARD_MANUAL.name,
+      transferReference = "MC-889900",
+      paymentReceiptUrl = "data:image/jpeg;base64,receipt",
+      itemsSummary = "مندي × 1",
+      subtotalIqd = 15000L,
+      totalIqd = 17500L,
+    )
+    val orderMap = manualOrder.toCreateMap()
+    assertEquals("MC-889900", orderMap["transferReference"])
+    assertEquals("data:image/jpeg;base64,receipt", orderMap["paymentReceiptUrl"])
+    assertEquals(false, orderMap["paymentConfirmedByAdmin"])
+
+    val adminTracker = com.hassa.shared.notifications.HassaNotificationFeedTracker(
+      com.hassa.shared.core.HassaAppTarget.ADMIN,
+      isAr = true,
+    )
+    adminTracker.onAdminStateUpdated(
+      context = null,
+      orders = emptyList(),
+      merchants = emptyList(),
+      captains = emptyList(),
+      customRequests = emptyList(),
+      tickets = emptyList(),
+    )
+    adminTracker.onAdminStateUpdated(
+      context = null,
+      orders = listOf(manualOrder),
+      merchants = emptyList(),
+      captains = emptyList(),
+      customRequests = emptyList(),
+      tickets = emptyList(),
+    )
+    assertTrue(adminTracker.notifications.value.any { it.id == "adm_order_pay_ord_manual_1" })
+
+    val customerTracker = com.hassa.shared.notifications.HassaNotificationFeedTracker(
+      com.hassa.shared.core.HassaAppTarget.CUSTOMER,
+      isAr = true,
+    )
+    customerTracker.onCustomerStateUpdated(null, listOf(manualOrder), emptyList(), emptyList())
+    customerTracker.onCustomerStateUpdated(
+      null,
+      listOf(manualOrder.copy(paymentConfirmedByAdmin = true)),
+      emptyList(),
+      emptyList(),
+    )
+    assertTrue(customerTracker.notifications.value.any { it.id == "cust_order_pay_ord_manual_1" })
+  }
 }

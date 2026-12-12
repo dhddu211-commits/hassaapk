@@ -105,6 +105,7 @@ import com.hassa.shared.core.HassaSubscriptionEngine
 import com.hassa.shared.core.MerchantSubscriptionStatus
 import com.hassa.shared.core.NinevehZone
 import com.hassa.shared.core.OrderStatus
+import com.hassa.shared.core.PaymentMethod
 import com.hassa.shared.core.ThemeModePreference
 import com.hassa.shared.core.UiState
 import com.hassa.shared.core.VehicleType
@@ -618,11 +619,15 @@ fun AdminAppRoot(
           item {
             val allSubs = (subscriptionsState as? UiState.Success)?.data.orEmpty()
             val allMerchantsList = (merchantsState as? UiState.Success)?.data.orEmpty()
+            val allOrdersList = (ordersState as? UiState.Success)?.data.orEmpty()
             val pendingSubsCount = allSubs.count { it.status == "PENDING_VERIFICATION" }
             val pendingMerchantsCount = allMerchantsList.count { it.approvalStatus == ApprovalStatus.PENDING.name }
+            val pendingManualOrdersCount = allOrdersList.count {
+              PaymentMethod.fromRaw(it.paymentMethod).isManualTransfer() && !it.paymentConfirmedByAdmin
+            }
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
               val sections = listOf(
-                "orders" to "الطلبات",
+                "orders" to if (pendingManualOrdersCount > 0) "الطلبات ($pendingManualOrdersCount)" else "الطلبات",
                 "custom" to "طلبات هسّه الخاصة",
                 "merchants" to if (pendingMerchantsCount > 0) "المتاجر ($pendingMerchantsCount)" else "المتاجر",
                 "subscriptions" to if (pendingSubsCount > 0) "اشتراكات التجار ($pendingSubsCount)" else "اشتراكات التجار",
@@ -649,6 +654,7 @@ fun AdminAppRoot(
                     item { HassaEmptyState(title = "لا توجد طلبات مسجلة", message = "ستظهر جميع طلبات نينوى هنا فور إنشائها.") }
                   } else {
                     itemsIndexed(orders, key = { idx, order -> order.id.ifBlank { "ord_$idx" } }) { idx, order ->
+                      val paymentMethod = PaymentMethod.fromRaw(order.paymentMethod)
                       HassaAnimatedEntrance(index = idx) {
                         HassaCard(modifier = Modifier.fillMaxWidth()) {
                           Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -661,12 +667,85 @@ fun AdminAppRoot(
                             text = "الإجمالي: ${HassaPricingEngine.formatIqd(order.totalIqd)} (عمولة: ${HassaPricingEngine.formatIqd(order.commissionIqd)})",
                             style = MaterialTheme.typography.labelLarge,
                           )
+                          Spacer(Modifier.height(6.dp))
+                          LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            item {
+                              HassaStatusBadge(
+                                text = paymentMethod.labelAr,
+                                tone = if (paymentMethod.isManualTransfer()) BadgeTone.PRIMARY else BadgeTone.NEUTRAL,
+                              )
+                            }
+                            if (paymentMethod.isManualTransfer()) {
+                              item {
+                                HassaStatusBadge(
+                                  text = if (order.paymentConfirmedByAdmin) "تم تأكيد الحوالة ✓" else "وصل يدوي بانتظار التأكيد",
+                                  tone = if (order.paymentConfirmedByAdmin) BadgeTone.SUCCESS else BadgeTone.WARNING,
+                                )
+                              }
+                            }
+                          }
+                          if (paymentMethod.isManualTransfer()) {
+                            Spacer(Modifier.height(8.dp))
+                            if (order.transferReference.isNotBlank()) {
+                              HassaCopyableCodeRow(
+                                label = "مرجع حوالة الزبون",
+                                code = order.transferReference,
+                                isAr = isAr,
+                              )
+                              Spacer(Modifier.height(6.dp))
+                            }
+                            HassaReceiptPreviewTile(
+                              imageSource = order.paymentReceiptUrl,
+                              title = "صورة دليل الوصل (${order.customerName})",
+                              emptyHint = "لم تُرفق صورة دليل الوصل",
+                              isAr = isAr,
+                              onClick = if (order.paymentReceiptUrl.isNotBlank()) {
+                                {
+                                  zoomedImageSpec = HassaZoomedImageSpec(
+                                    imageSource = order.paymentReceiptUrl,
+                                    title = "وصل الطلب • ${order.customerName}",
+                                    subtitle = "${order.merchantName} • ${HassaPricingEngine.formatIqd(order.totalIqd)}",
+                                    copyableCodes = listOfNotNull(
+                                      order.transferReference.takeIf { it.isNotBlank() }?.let { "مرجع الحوالة" to it },
+                                    ),
+                                  )
+                                }
+                              } else null,
+                            )
+                            if (order.paymentAdminNote.isNotBlank()) {
+                              Spacer(Modifier.height(4.dp))
+                              Text(
+                                text = "ملاحظة الدفع: ${order.paymentAdminNote}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = LocalHassaColors.current.secondaryTextAccessible,
+                              )
+                            }
+                          }
                           Spacer(Modifier.height(8.dp))
-                          HassaSecondaryButton(
-                            text = "إدارة التوصيل وتعيين كابتن",
-                            icon = Icons.Default.DeliveryDining,
-                            onClick = { managingOrder = order },
-                          )
+                          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (paymentMethod.isManualTransfer() && !order.paymentConfirmedByAdmin) {
+                              HassaPrimaryButton(
+                                text = "تأكيد الحوالة يدوياً",
+                                icon = Icons.Default.Verified,
+                                enabled = !isBusy,
+                                testTag = "admin_confirm_order_${order.id}",
+                                onClick = {
+                                  vm.confirmOrderManualPayment(
+                                    orderId = order.id,
+                                    confirmed = true,
+                                    adminNote = "تمت مراجعة صورة الوصل وتأكيد الحوالة يدوياً",
+                                  )
+                                },
+                                modifier = Modifier.weight(1f),
+                              )
+                            }
+                            HassaSecondaryButton(
+                              text = "إدارة التوصيل وتعيين كابتن",
+                              icon = Icons.Default.DeliveryDining,
+                              onClick = { managingOrder = order },
+                              modifier = Modifier.weight(1f),
+                            )
+                          }
                         }
                       }
                     }
@@ -1649,6 +1728,12 @@ fun AdminAppRoot(
       order = ord,
       captains = allCaptains,
       isBusy = isBusy,
+      isAr = isAr,
+      onZoomImage = { zoomedImageSpec = it },
+      onConfirmManualPayment = { confirmed, note ->
+        vm.confirmOrderManualPayment(ord.id, confirmed, note)
+        managingOrder = null
+      },
       onDismiss = { managingOrder = null },
       onSave = { st, open, capUid ->
         vm.updateOrderDispatch(ord.id, st, open, capUid)

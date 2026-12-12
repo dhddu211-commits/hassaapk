@@ -187,13 +187,19 @@ enum class MerchantSubscriptionStatus(val labelAr: String, val labelEn: String) 
 
 enum class PaymentMethod(val labelAr: String, val labelEn: String) {
   CASH_ON_DELIVERY("الدفع عند الاستلام (نقداً)", "Cash on Delivery"),
-  ZAIN_CASH("زين كاش", "ZainCash"),
-  ASIA_HAWALA("آسيا حوالة", "AsiaHawala"),
-  WALLET("محفظة هسّه", "HASSA Wallet");
+  MASTERCARD_MANUAL("تحويل يدوي على الماستركارد (9227751154)", "Manual MasterCard Transfer"),
+  ZAIN_CASH("تحويل يدوي عبر الماستركارد", "Manual Card Transfer"),
+  ASIA_HAWALA("تحويل يدوي عبر الماستركارد", "Manual Card Transfer"),
+  WALLET("تحويل يدوي عبر الماستركارد", "Manual Card Transfer");
+
+  fun isManualTransfer(): Boolean = this != CASH_ON_DELIVERY
 
   companion object {
     fun fromRaw(raw: String?): PaymentMethod =
       entries.firstOrNull { it.name == raw } ?: CASH_ON_DELIVERY
+
+    fun checkoutOptions(): List<PaymentMethod> =
+      listOf(CASH_ON_DELIVERY, MASTERCARD_MANUAL)
   }
 }
 
@@ -231,6 +237,7 @@ fun formatAuditAction(raw: String, isAr: Boolean): String = when (raw) {
   "UPSERT_ZONE" -> if (isAr) "تحديث منطقة والتسعيرة" else "Zone Updated"
   "UPDATE_MERCHANT_STATUS" -> if (isAr) "تحديث حالة متجر" else "Store Status Updated"
   "REVIEW_MERCHANT_SUBSCRIPTION" -> if (isAr) "مراجعة اشتراك تاجر شهري" else "Merchant Subscription Reviewed"
+  "CONFIRM_ORDER_MANUAL_PAYMENT" -> if (isAr) "تأكيد استلام الحوالة اليدوية للطلب" else "Manual Order Payment Confirmed"
   "QUOTE_CUSTOM_REQUEST" -> if (isAr) "تسعير طلب خاص" else "Custom Request Quoted"
   "UPDATE_CAPTAIN_APPROVAL" -> if (isAr) "تحديث اعتماد كابتن" else "Captain Approval Updated"
   "RESOLVE_TICKET" -> if (isAr) "معالجة تذكرة دعم" else "Ticket Resolved"

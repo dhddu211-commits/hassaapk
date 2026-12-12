@@ -596,12 +596,18 @@ private fun CaptainDispatchTab(
             Spacer(Modifier.height(6.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
               HassaStatusBadge(
-                text = if (payment == PaymentMethod.CASH_ON_DELIVERY) {
-                  "تحصيل نقدي: ${HassaPricingEngine.formatIqd(order.totalIqd, isAr)}"
-                } else {
-                  if (isAr) payment.labelAr else payment.labelEn
+                text = when {
+                  payment == PaymentMethod.CASH_ON_DELIVERY -> "تحصيل نقدي: ${HassaPricingEngine.formatIqd(order.totalIqd, isAr)}"
+                  payment.isManualTransfer() && order.paymentConfirmedByAdmin -> "تحويل يدوي (مؤكد من الإدارة ✓ — لا تحصيل)"
+                  payment.isManualTransfer() -> "تحويل يدوي (قيد تأكيد الإدارة — لا تحصيل نقدي)"
+                  else -> if (isAr) payment.labelAr else payment.labelEn
                 },
-                tone = if (payment == PaymentMethod.CASH_ON_DELIVERY) BadgeTone.WARNING else BadgeTone.INFO,
+                tone = when {
+                  payment == PaymentMethod.CASH_ON_DELIVERY -> BadgeTone.WARNING
+                  payment.isManualTransfer() && order.paymentConfirmedByAdmin -> BadgeTone.SUCCESS
+                  payment.isManualTransfer() -> BadgeTone.INFO
+                  else -> BadgeTone.INFO
+                },
               )
               Text("أجرتك: ${HassaPricingEngine.formatIqd(order.captainEarningIqd, isAr)}", style = MaterialTheme.typography.labelLarge, color = colors.success)
             }
@@ -683,7 +689,16 @@ private fun CaptainDispatchTab(
                   tone = if (hasCustomerPin) BadgeTone.SUCCESS else BadgeTone.NEUTRAL,
                 )
                 Spacer(Modifier.height(4.dp))
-                Text("الدفع: ${if (isAr) payment.labelAr else payment.labelEn} (${HassaPricingEngine.formatIqd(order.totalIqd, isAr)})", style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
+                val paymentSuffix = when {
+                  payment.isManualTransfer() && order.paymentConfirmedByAdmin -> " • مؤكد من الإدارة ✓"
+                  payment.isManualTransfer() -> " • بانتظار تأكيد الإدارة"
+                  else -> ""
+                }
+                Text(
+                  text = "الدفع: ${if (isAr) payment.labelAr else payment.labelEn} (${HassaPricingEngine.formatIqd(order.totalIqd, isAr)})$paymentSuffix",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = if (payment.isManualTransfer() && order.paymentConfirmedByAdmin) colors.success else colors.textSecondary,
+                )
                 Spacer(Modifier.height(8.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                   HassaSecondaryButton(

@@ -72,6 +72,7 @@ import com.hassa.shared.core.HassaSubscriptionEngine
 import com.hassa.shared.core.MerchantSubscriptionStatus
 import com.hassa.shared.core.NinevehZone
 import com.hassa.shared.core.OrderStatus
+import com.hassa.shared.core.PaymentMethod
 import com.hassa.shared.core.formatSettlementStatus
 import com.hassa.shared.core.formatTicketStatus
 import com.hassa.shared.designsystem.BadgeTone
@@ -215,10 +216,15 @@ class HassaNotificationFeedTracker(
 
   private var customerOrdersSeeded = false
   private val customerOrderStatuses = mutableMapOf<String, String>()
+  private val customerOrderPaymentConfirmed = mutableMapOf<String, Boolean>()
   private var customerCustomSeeded = false
   private val customerCustomStatuses = mutableMapOf<String, String>()
   private var customerTicketsSeeded = false
   private val customerTicketStatuses = mutableMapOf<String, String>()
+  private var customerStoresSeeded = false
+  private val customerStoreSubStatuses = mutableMapOf<String, String>()
+  private var customerSubsSeeded = false
+  private val customerSubStatuses = mutableMapOf<String, String>()
 
   private var captainApprovalBaseline: String? = null
   private var captainOpenSeeded = false
@@ -240,6 +246,8 @@ class HassaNotificationFeedTracker(
 
   private var adminOrdersSeeded = false
   private val adminOrderIds = mutableSetOf<String>()
+  private var adminManualOrdersSeeded = false
+  private val adminManualOrderPayIds = mutableSetOf<String>()
   private var adminMerchantsSeeded = false
   private val adminPendingMerchantIds = mutableSetOf<String>()
   private var adminSubsSeeded = false
@@ -278,10 +286,15 @@ class HassaNotificationFeedTracker(
     orders: List<HassaOrder>,
     customRequests: List<CustomRequest>,
     tickets: List<SupportTicket>,
+    myStores: List<MerchantStore> = emptyList(),
+    mySubscriptions: List<MerchantSubscriptionPayment> = emptyList(),
   ) {
     if (!customerOrdersSeeded) {
       orders.forEach { order ->
-        if (order.id.isNotBlank()) customerOrderStatuses[order.id] = order.status
+        if (order.id.isNotBlank()) {
+          customerOrderStatuses[order.id] = order.status
+          customerOrderPaymentConfirmed[order.id] = order.paymentConfirmedByAdmin
+        }
       }
       val activeOrder = orders.firstOrNull {
         OrderStatus.fromRaw(it.status) !in listOf(OrderStatus.DELIVERED, OrderStatus.CANCELLED, OrderStatus.REJECTED)
@@ -318,6 +331,24 @@ class HassaNotificationFeedTracker(
             ),
             postToOs = prev != null || order.status != OrderStatus.CREATED.name,
           )
+        }
+        val prevPayConfirmed = customerOrderPaymentConfirmed[id] ?: false
+        if (!prevPayConfirmed && order.paymentConfirmedByAdmin) {
+          customerOrderPaymentConfirmed[id] = true
+          appendNotification(
+            context = context,
+            notification = HassaInAppNotification(
+              id = "cust_order_pay_$id",
+              title = if (isAr) "تم تأكيد الحوالة اليدوية • ${order.merchantName}" else "Manual Transfer Confirmed • ${order.merchantName}",
+              body = order.paymentAdminNote.ifBlank {
+                if (isAr) "الإدارة راجعت صورة الوصل وأكدت استلام المبلغ يدوياً" else "Admin verified your transfer receipt manually"
+              },
+              category = NotificationCategory.FINANCE,
+            ),
+            postToOs = true,
+          )
+        } else {
+          customerOrderPaymentConfirmed[id] = order.paymentConfirmedByAdmin
         }
       }
     }
@@ -379,6 +410,66 @@ class HassaNotificationFeedTracker(
               title = if (isAr) "رد الدعم الفني: ${t.subject}" else "Support Update: ${t.subject}",
               body = t.resolutionNote.ifBlank { formatTicketStatus(t.status, isAr) },
               category = NotificationCategory.SUPPORT,
+            ),
+            postToOs = true,
+          )
+        }
+      }
+    }
+
+    if (!customerStoresSeeded) {
+      myStores.forEach { s ->
+        if (s.id.isNotBlank()) customerStoreSubStatuses[s.id] = HassaSubscriptionEngine.effectiveStatus(s).name
+      }
+      customerStoresSeeded = true
+    } else {
+      myStores.forEach { store ->
+        if (store.id.isBlank()) return@forEach
+        val effSub = HassaSubscriptionEngine.effectiveStatus(store).name
+        val prevSub = customerStoreSubStatuses[store.id]
+        if (prevSub != null && prevSub != effSub) {
+          customerStoreSubStatuses[store.id] = effSub
+          val codePart = store.subscriptionConfirmationCode.takeIf { it.isNotBlank() && effSub == MerchantSubscriptionStatus.ACTIVE.name }
+            ?.let { if (isAr) " • كود التفعيل: $it" else " • Code: $it" }.orEmpty()
+          appendNotification(
+            context = context,
+            notification = HassaInAppNotification(
+              id = "cust_store_${store.id}_$effSub",
+              title = if (isAr) "تحديث تفعيل متجرك (${store.storeName})" else "Store Activation Update (${store.storeName})",
+              body = (if (isAr) MerchantSubscriptionStatus.fromRaw(effSub).labelAr else MerchantSubscriptionStatus.fromRaw(effSub).labelEn) + codePart,
+              category = NotificationCategory.APPROVAL,
+            ),
+            postToOs = true,
+          )
+        }
+      }
+    }
+
+    if (!customerSubsSeeded) {
+      mySubscriptions.forEach { if (it.id.isNotBlank()) customerSubStatuses[it.id] = it.status }
+      customerSubsSeeded = true
+    } else {
+      mySubscriptions.forEach { sub ->
+        if (sub.id.isBlank()) return@forEach
+        val prev = customerSubStatuses[sub.id]
+        if (prev != sub.status && (sub.status == "APPROVED" || sub.status == "REJECTED")) {
+          customerSubStatuses[sub.id] = sub.status
+          val codePart = sub.confirmationCode.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
+          appendNotification(
+            context = context,
+            notification = HassaInAppNotification(
+              id = "cust_sub_${sub.id}_${sub.status}",
+              title = if (sub.status == "APPROVED") {
+                if (isAr) "الإدارة فعّلت متجرك بناءً على صورة الوصل!" else "Admin Activated Your Store!"
+              } else {
+                if (isAr) "يرجى مراجعة صورة وصل تفعيل المتجر" else "Store Activation Receipt Needs Review"
+              },
+              body = if (sub.status == "APPROVED") {
+                "${sub.storeName}$codePart"
+              } else {
+                sub.adminNote.ifBlank { if (isAr) "أعد رفع صورة واضحة للوصل" else "Please re-upload receipt proof" }
+              },
+              category = NotificationCategory.FINANCE,
             ),
             postToOs = true,
           )
@@ -706,13 +797,52 @@ class HassaNotificationFeedTracker(
     } else {
       orders.forEach { order ->
         if (order.id.isNotBlank() && adminOrderIds.add(order.id)) {
+          val manualSuffix = if (PaymentMethod.fromRaw(order.paymentMethod).isManualTransfer() && order.paymentReceiptUrl.isNotBlank()) {
+            if (isAr) " • مرفق وصل تحويل يدوي" else " • Manual receipt attached"
+          } else ""
           appendNotification(
             context = context,
             notification = HassaInAppNotification(
               id = "adm_order_${order.id}",
               title = if (isAr) "طلب جديد في المنظومة" else "New Platform Order",
-              body = "${order.merchantName} ← ${order.customerName} (${HassaPricingEngine.formatIqd(order.totalIqd, isAr)})",
+              body = "${order.merchantName} ← ${order.customerName} (${HassaPricingEngine.formatIqd(order.totalIqd, isAr)})$manualSuffix",
               category = NotificationCategory.ORDER,
+            ),
+            postToOs = true,
+          )
+        }
+      }
+    }
+
+    if (!adminManualOrdersSeeded) {
+      orders.filter {
+        PaymentMethod.fromRaw(it.paymentMethod).isManualTransfer() && !it.paymentConfirmedByAdmin && it.paymentReceiptUrl.isNotBlank()
+      }.forEach { if (it.id.isNotBlank()) adminManualOrderPayIds.add(it.id) }
+      if (adminManualOrderPayIds.isNotEmpty()) {
+        appendNotification(
+          context = context,
+          notification = HassaInAppNotification(
+            id = "adm_order_pay_init_${adminManualOrderPayIds.size}",
+            title = if (isAr) "${adminManualOrderPayIds.size} طلبات بدفع يدوي بانتظار التأكيد" else "${adminManualOrderPayIds.size} Manual Transfer Orders Pending",
+            body = if (isAr) "راجع صور وصولات الزبائن في تبويب الطلبات للتأكيد اليدوي" else "Review customer transfer receipts in Orders tab",
+            category = NotificationCategory.FINANCE,
+          ),
+          postToOs = false,
+        )
+      }
+      adminManualOrdersSeeded = true
+    } else {
+      orders.filter {
+        PaymentMethod.fromRaw(it.paymentMethod).isManualTransfer() && !it.paymentConfirmedByAdmin && it.paymentReceiptUrl.isNotBlank()
+      }.forEach { order ->
+        if (order.id.isNotBlank() && adminManualOrderPayIds.add(order.id)) {
+          appendNotification(
+            context = context,
+            notification = HassaInAppNotification(
+              id = "adm_order_pay_${order.id}",
+              title = if (isAr) "وصل دفع يدوي جديد من الزبون" else "New Manual Payment Receipt",
+              body = "${order.customerName} • ${order.merchantName} • ${HassaPricingEngine.formatIqd(order.totalIqd, isAr)}",
+              category = NotificationCategory.FINANCE,
             ),
             postToOs = true,
           )

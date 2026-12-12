@@ -119,6 +119,7 @@ import com.hassa.shared.designsystem.HassaDestructiveButton
 import com.hassa.shared.designsystem.HassaEmptyState
 import com.hassa.shared.designsystem.HassaErrorState
 import com.hassa.shared.designsystem.HassaMaintenanceBanner
+import com.hassa.shared.designsystem.HassaMasterCardTransferCard
 import com.hassa.shared.designsystem.HassaMerchantCodeConfirmSection
 import com.hassa.shared.designsystem.HassaNavItem
 import com.hassa.shared.designsystem.HassaPalette
@@ -530,116 +531,10 @@ private fun MasterCardPaymentCard(
   isAr: Boolean,
   modifier: Modifier = Modifier,
 ) {
-  val clipboard = LocalClipboardManager.current
-  val colors = LocalHassaColors.current
-  var copied by remember { mutableStateOf(false) }
-
-  HassaCard(
-    containerColor = HassaPalette.Navy,
-    modifier = modifier.fillMaxWidth(),
-  ) {
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.SpaceBetween,
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Icon(
-          imageVector = Icons.Default.CreditCard,
-          contentDescription = null,
-          tint = HassaPalette.PrimaryYellow,
-          modifier = Modifier.size(22.dp),
-        )
-        Text(
-          text = if (isAr) HassaSubscriptionConfig.BANK_NAME_AR else HassaSubscriptionConfig.BANK_NAME_EN,
-          style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-          color = Color.White,
-        )
-      }
-      Surface(
-        color = HassaPalette.PrimaryYellow,
-        shape = RoundedCornerShape(8.dp),
-      ) {
-        Text(
-          text = if (isAr) "10,000 د.ع / شهرياً" else "10,000 IQD / mo",
-          style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-          color = HassaPalette.Navy,
-          modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-        )
-      }
-    }
-    Spacer(Modifier.height(10.dp))
-    Text(
-      text = if (isAr) "رقم الماستركارد للتحويل" else "MasterCard Account Number",
-      style = MaterialTheme.typography.labelSmall,
-      color = Color.White.copy(alpha = 0.72f),
-    )
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.SpaceBetween,
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      Text(
-        text = HassaSubscriptionConfig.MASTERCARD_NUMBER,
-        style = MaterialTheme.typography.headlineSmall.copy(
-          fontWeight = FontWeight.ExtraBold,
-          fontFamily = FontFamily.Monospace,
-        ),
-        color = HassaPalette.PrimaryYellow,
-      )
-      Surface(
-        onClick = {
-          clipboard.setText(AnnotatedString(HassaSubscriptionConfig.MASTERCARD_NUMBER))
-          copied = true
-        },
-        color = Color.White.copy(alpha = 0.14f),
-        shape = RoundedCornerShape(10.dp),
-        modifier = Modifier.testTag("copy_mastercard_button"),
-      ) {
-        Row(
-          modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-          Icon(
-            imageVector = if (copied) Icons.Default.Check else Icons.Default.ContentCopy,
-            contentDescription = if (isAr) "نسخ رقم الماستركارد" else "Copy MasterCard",
-            tint = HassaPalette.PrimaryYellow,
-            modifier = Modifier.size(16.dp),
-          )
-          Text(
-            text = if (copied) (if (isAr) "تم النسخ" else "Copied") else (if (isAr) "نسخ" else "Copy"),
-            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-            color = Color.White,
-          )
-        }
-      }
-    }
-    Spacer(Modifier.height(6.dp))
-    Text(
-      text = if (isAr) "حامل البطاقة (المالك): ${HassaSubscriptionConfig.MASTERCARD_HOLDER}" else "Cardholder: ${HassaSubscriptionConfig.MASTERCARD_HOLDER}",
-      style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-      color = Color.White,
-    )
-    Spacer(Modifier.height(6.dp))
-    Text(
-      text = if (isAr) {
-        "الاشتراك الشهري إلزامي بقيمة 10,000 د.ع كل 30 يوماً — لا يمكن إكمال فتح المتجر أو تشغيله إلا بعد الدفع وتأكيد الحوالة."
-      } else {
-        "Mandatory 10,000 IQD monthly subscription (renews every 30 days) — store activation requires verified transfer."
-      },
-      style = MaterialTheme.typography.bodySmall,
-      color = Color.White.copy(alpha = 0.8f),
-    )
-    if (copied) {
-      Spacer(Modifier.height(4.dp))
-      Text(
-        text = if (isAr) "تم نسخ الرقم ${HassaSubscriptionConfig.MASTERCARD_NUMBER} للحافظة" else "Copied ${HassaSubscriptionConfig.MASTERCARD_NUMBER}",
-        style = MaterialTheme.typography.labelSmall,
-        color = colors.primary,
-      )
-    }
-  }
+  HassaMasterCardTransferCard(
+    isAr = isAr,
+    modifier = modifier,
+  )
 }
 
 @Composable
@@ -701,7 +596,8 @@ private fun MerchantOnboardingScreen(
     storeName.isNotBlank() &&
     phone.isNotBlank() &&
     address.isNotBlank() &&
-    transferReference.trim().length >= 3
+    transferReference.trim().length >= 3 &&
+    receiptImageDataUri.isNotBlank()
 
   LazyColumn(
     modifier = Modifier.fillMaxSize(),
@@ -854,7 +750,7 @@ private fun MerchantOnboardingScreen(
           HassaSecondaryButton(
             text = when {
               isEncodingReceipt -> if (isAr) "جارٍ الرفع..." else "Uploading..."
-              receiptImageDataUri.isBlank() -> if (isAr) "إرفاق صورة وصل التحويل (اختياري)" else "Attach Transfer Receipt"
+              receiptImageDataUri.isBlank() -> if (isAr) "إرفاق صورة دليل الوصل للإدارة *" else "Attach Receipt Proof *"
               else -> if (isAr) "تغيير صورة الوصل" else "Change Receipt"
             },
             icon = Icons.Default.PhotoLibrary,
@@ -873,7 +769,7 @@ private fun MerchantOnboardingScreen(
         }
 
         Spacer(Modifier.height(HassaSpacing.lg))
-        if (transferReference.trim().length < 3) {
+        if (transferReference.trim().length < 3 || receiptImageDataUri.isBlank()) {
           Surface(
             color = colors.warning.copy(alpha = 0.14f),
             shape = RoundedCornerShape(10.dp),
@@ -887,9 +783,9 @@ private fun MerchantOnboardingScreen(
               Icon(Icons.Default.Lock, contentDescription = null, tint = colors.warning, modifier = Modifier.size(18.dp))
               Text(
                 text = if (isAr) {
-                  "لن يكتمل فتح المتجر قبل تحويل 10,000 د.ع إلى الماستركارد ${HassaSubscriptionConfig.MASTERCARD_NUMBER} وإدخال رقم الإشعار."
+                  "التحويل يدوي بالكامل: حوّل 10,000 د.ع لماستركارد ${HassaSubscriptionConfig.MASTERCARD_NUMBER}، ثم أدخل رقم الإشعار وأرفق صورة دليل الوصل لتتمكن الإدارة من المراجعة والتفعيل يدوياً."
                 } else {
-                  "Enter your 10,000 IQD MasterCard transfer reference to complete store opening."
+                  "Manual transfer only: enter your reference and upload a receipt photo for manual Admin verification."
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.warning,
@@ -900,7 +796,7 @@ private fun MerchantOnboardingScreen(
         }
 
         HassaPrimaryButton(
-          text = if (isAr) "دفع 10,000 د.ع وإكمال تسجيل المتجر" else "Pay 10,000 IQD & Register Store",
+          text = if (isAr) "إرسال طلب التفعيل ودليل الوصل (10,000 د.ع)" else "Submit Receipt & Register Store",
           loading = isBusy,
           enabled = canCompleteOnboarding,
           modifier = Modifier.fillMaxWidth().testTag("register_merchant_button"),
@@ -1315,6 +1211,53 @@ private fun MerchantOrdersTab(
                 Text(order.itemsSummary, style = MaterialTheme.typography.bodySmall)
                 Text("العنوان: ${order.deliveryAddress}", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
                 Text("الدفع: ${if (isAr) payment.labelAr else payment.labelEn}", style = MaterialTheme.typography.labelSmall, color = colors.info)
+                if (payment.isManualTransfer()) {
+                  Spacer(Modifier.height(6.dp))
+                  HassaStatusBadge(
+                    text = if (order.paymentConfirmedByAdmin) {
+                      if (isAr) "تم تأكيد الحوالة من الإدارة ✓" else "Transfer Verified by Admin ✓"
+                    } else {
+                      if (isAr) "بانتظار مراجعة الإدارة للوصل" else "Awaiting Admin Receipt Review"
+                    },
+                    tone = if (order.paymentConfirmedByAdmin) BadgeTone.SUCCESS else BadgeTone.WARNING,
+                  )
+                  if (order.transferReference.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    HassaCopyableCodeRow(
+                      label = if (isAr) "مرجع حوالة الزبون" else "Transfer Ref",
+                      code = order.transferReference,
+                      isAr = isAr,
+                    )
+                  }
+                  if (order.paymentReceiptUrl.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    HassaReceiptPreviewTile(
+                      imageSource = order.paymentReceiptUrl,
+                      title = if (isAr) "صورة دليل الوصل المرفوعة للإدارة" else "Customer Receipt Proof",
+                      isAr = isAr,
+                      onClick = {
+                        onPreviewImage(
+                          HassaZoomedImageSpec(
+                            imageSource = order.paymentReceiptUrl,
+                            title = if (isAr) "وصل دفع الطلب • ${order.customerName}" else "Order Receipt",
+                            subtitle = order.transferReference,
+                            copyableCodes = listOfNotNull(
+                              order.transferReference.takeIf { it.isNotBlank() }?.let { (if (isAr) "مرجع الحوالة" else "Ref") to it },
+                            ),
+                          ),
+                        )
+                      },
+                    )
+                  }
+                  if (order.paymentAdminNote.isNotBlank()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                      text = if (isAr) "ملاحظة الإدارة: ${order.paymentAdminNote}" else "Admin note: ${order.paymentAdminNote}",
+                      style = MaterialTheme.typography.labelSmall,
+                      color = colors.secondaryTextAccessible,
+                    )
+                  }
+                }
                 if (order.notes.isNotBlank()) {
                   Text("ملاحظات الزبون: ${order.notes}", style = MaterialTheme.typography.bodySmall, color = colors.warning)
                 }
@@ -1950,7 +1893,7 @@ private fun MerchantSubscriptionPaymentDialog(
           HassaSecondaryButton(
             text = when {
               isEncodingReceipt -> if (isAr) "جارٍ الضغط..." else "Compressing..."
-              receiptDataUri.isBlank() -> if (isAr) "إرفاق صورة الوصل (اختياري)" else "Attach Receipt"
+              receiptDataUri.isBlank() -> if (isAr) "إرفاق صورة دليل الوصل *" else "Attach Receipt Proof *"
               else -> if (isAr) "تغيير صورة الوصل" else "Change Receipt"
             },
             icon = Icons.Default.PhotoLibrary,
@@ -1967,13 +1910,20 @@ private fun MerchantSubscriptionPaymentDialog(
             }
           }
         }
+        if (receiptDataUri.isBlank()) {
+          Text(
+            text = if (isAr) "* يجب إرفاق صورة دليل الوصل لكي تراجعها الإدارة وتفعل المتجر يدوياً" else "* Receipt photo proof is required for Admin verification",
+            style = MaterialTheme.typography.labelSmall,
+            color = colors.warning,
+          )
+        }
       }
     },
     confirmButton = {
       HassaPrimaryButton(
-        text = if (isAr) "إرسال تأكيد الدفع" else "Submit Payment",
+        text = if (isAr) "إرسال الوصل للإدارة" else "Submit Proof",
         loading = isBusy,
-        enabled = !isEncodingReceipt && transferReference.trim().length >= 3,
+        enabled = !isEncodingReceipt && transferReference.trim().length >= 3 && receiptDataUri.isNotBlank(),
         testTag = "submit_renewal_payment_button",
         onClick = {
           onSubmitPayment(senderName, senderCardOrPhone, transferReference, receiptDataUri)

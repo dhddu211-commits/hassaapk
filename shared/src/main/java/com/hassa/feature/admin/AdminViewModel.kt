@@ -247,6 +247,15 @@ class AdminViewModel(
     }
   }
 
+  fun confirmOrderManualPayment(orderId: String, confirmed: Boolean, adminNote: String = "") {
+    runAction(
+      if (confirmed) "تم تأكيد استلام الحوالة يدوياً ✓"
+      else "تم إرجاع الحوالة للمراجعة اليدوية",
+    ) {
+      repository.adminConfirmOrderManualPayment(orderId, confirmed, adminNote)
+    }
+  }
+
   fun createSettlement(
     targetUid: String,
     targetName: String,

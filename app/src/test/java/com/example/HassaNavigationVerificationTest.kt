@@ -380,4 +380,30 @@ class HassaNavigationVerificationTest {
     assertTrue(componentsText.contains("verify_activation_code_button"))
     assertTrue(componentsText.contains("close_zoom_image_button"))
   }
+
+  @Test
+  fun manualCardTransferAndCustomerReceiptUploadAreWiredAcrossAllApps() {
+    val customerText = readFeatureFile("shared/src/main/java/com/hassa/feature/customer/CustomerScreens.kt")
+    assertTrue(customerText.contains("CustomerStoreActivationSheet"))
+    assertTrue(customerText.contains("open_customer_store_activation_button"))
+    assertTrue(customerText.contains("checkout_pick_receipt_button"))
+    assertTrue(customerText.contains("HassaMasterCardTransferCard"))
+    assertTrue(customerText.contains("PaymentMethod.checkoutOptions()"))
+
+    val merchantText = readFeatureFile("shared/src/main/java/com/hassa/feature/merchant/MerchantScreens.kt")
+    assertTrue(merchantText.contains("pick_onboarding_receipt_button"))
+    assertTrue(merchantText.contains("pick_renewal_receipt_button"))
+    assertTrue(merchantText.contains("HassaMasterCardTransferCard"))
+
+    val captainText = readFeatureFile("shared/src/main/java/com/hassa/feature/captain/CaptainScreens.kt")
+    assertTrue(captainText.contains("payment.isManualTransfer()"))
+
+    val adminText = readFeatureFile("shared/src/main/java/com/hassa/feature/admin/AdminScreens.kt")
+    assertTrue(adminText.contains("confirmOrderManualPayment"))
+    assertTrue(adminText.contains("paymentReceiptUrl"))
+
+    val superAdminText = readFeatureFile("shared/src/main/java/com/hassa/feature/admin/SuperAdminComponents.kt")
+    assertTrue(superAdminText.contains("confirm_order_manual_payment_button"))
+    assertTrue(superAdminText.contains("paymentReceiptUrl"))
+  }
 }

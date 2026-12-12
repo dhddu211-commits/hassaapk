@@ -210,6 +210,40 @@ object HassaValidation {
     else -> null
   }
 
+  fun validateManualSubscriptionReceipt(
+    transferReference: String,
+    receiptImageUrl: String,
+  ): String? {
+    validateSubscriptionPaymentInput(transferReference)?.let { return it }
+    val cleanReceipt = receiptImageUrl.trim()
+    if (cleanReceipt.isBlank()) {
+      return "يرجى إرفاق صورة دليل الوصل لإرسالها للإدارة وتفعيل المتجر"
+    }
+    if (cleanReceipt.length > 120_000) {
+      return "حجم صورة الوصل كبير جداً، يرجى اختيار صورة أصغر"
+    }
+    return null
+  }
+
+  fun validateOrderManualPayment(
+    paymentMethod: PaymentMethod,
+    transferReference: String,
+    receiptImageUrl: String,
+  ): String? {
+    if (!paymentMethod.isManualTransfer()) return null
+    if (transferReference.trim().length !in 3..80) {
+      return "أدخل رقم إشعار أو مرجع الحوالة اليدوية على الماستركارد (3 أحرف على الأقل)"
+    }
+    val cleanReceipt = receiptImageUrl.trim()
+    if (cleanReceipt.isBlank()) {
+      return "يرجى رفع صورة دليل وصل التحويل للإدارة عند الدفع بالماستركارد"
+    }
+    if (cleanReceipt.length > 120_000) {
+      return "حجم صورة الوصل كبير جداً، يرجى اختيار صورة أصغر"
+    }
+    return null
+  }
+
   fun validateConfirmationCode(code: String): String? = when {
     code.trim().length !in 4..40 -> "كود التأكيد يجب أن يكون بين 4 و 40 حرفاً"
     else -> null

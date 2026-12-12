@@ -806,3 +806,139 @@ test("Merchant mandatory monthly subscription (10,000 IQD on MasterCard 92277511
     })
   );
 });
+
+test("Manual MasterCard order requires receipt proof and only Admin can confirm payment", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const merchantDb = testEnv.authenticatedContext(MERCHANT_UID).firestore();
+  const superAdminDb = testEnv.authenticatedContext(SUPER_ADMIN_UID, {
+    email: SUPER_ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
+
+  await assertSucceeds(
+    merchantDb.collection("merchants").doc("merch_manual_ord").set({
+      ownerUid: MERCHANT_UID,
+      ownerName: "أبو زيد",
+      storeName: "مطعم القيارة",
+      categoryId: "restaurants",
+      zoneId: "qayyarah",
+      address: "القيارة",
+      phone: "07701234567",
+      openNow: false,
+      approvalStatus: "PENDING",
+      createdAt: pastTs(),
+      updatedAt: pastTs(),
+    })
+  );
+  await assertSucceeds(
+    superAdminDb.collection("merchants").doc("merch_manual_ord").update({
+      approvalStatus: "APPROVED",
+      openNow: true,
+      updatedAt: pastTs(1000),
+    })
+  );
+
+  const validReceipt = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/";
+
+  // Reject MASTERCARD_MANUAL without receipt image proof
+  await assertFails(
+    aliceDb.collection("orders").doc("ord_manual_no_img").set({
+      customerUid: ALICE_UID,
+      customerName: "علي نينوى",
+      merchantId: "merch_manual_ord",
+      merchantName: "مطعم القيارة",
+      merchantOwnerUid: MERCHANT_UID,
+      zoneId: "qayyarah",
+      deliveryAddress: "القيارة",
+      paymentMethod: "MASTERCARD_MANUAL",
+      transferReference: "MC-102030",
+      paymentReceiptUrl: "",
+      itemsSummary: "كباب × 2",
+      itemCount: 2,
+      subtotalIqd: 16000,
+      deliveryFeeIqd: 2500,
+      totalIqd: 18500,
+      status: "CREATED",
+      createdAt: pastTs(),
+      updatedAt: pastTs(),
+    })
+  );
+
+  // Reject forged paymentConfirmedByAdmin=true on create
+  await assertFails(
+    aliceDb.collection("orders").doc("ord_manual_forged").set({
+      customerUid: ALICE_UID,
+      customerName: "علي نينوى",
+      merchantId: "merch_manual_ord",
+      merchantName: "مطعم القيارة",
+      merchantOwnerUid: MERCHANT_UID,
+      zoneId: "qayyarah",
+      deliveryAddress: "القيارة",
+      paymentMethod: "MASTERCARD_MANUAL",
+      transferReference: "MC-102030",
+      paymentReceiptUrl: validReceipt,
+      paymentConfirmedByAdmin: true,
+      itemsSummary: "كباب × 2",
+      itemCount: 2,
+      subtotalIqd: 16000,
+      deliveryFeeIqd: 2500,
+      totalIqd: 18500,
+      status: "CREATED",
+      createdAt: pastTs(),
+      updatedAt: pastTs(),
+    })
+  );
+
+  // Valid manual order with transfer reference + receipt proof
+  await assertSucceeds(
+    aliceDb.collection("orders").doc("ord_manual_ok").set({
+      customerUid: ALICE_UID,
+      customerName: "علي نينوى",
+      merchantId: "merch_manual_ord",
+      merchantName: "مطعم القيارة",
+      merchantOwnerUid: MERCHANT_UID,
+      zoneId: "qayyarah",
+      deliveryAddress: "القيارة",
+      paymentMethod: "MASTERCARD_MANUAL",
+      transferReference: "MC-102030",
+      paymentReceiptUrl: validReceipt,
+      paymentConfirmedByAdmin: false,
+      paymentAdminNote: "",
+      paymentConfirmedByUid: "",
+      paymentConfirmedAtMs: 0,
+      itemsSummary: "كباب × 2",
+      itemCount: 2,
+      subtotalIqd: 16000,
+      deliveryFeeIqd: 2500,
+      totalIqd: 18500,
+      status: "CREATED",
+      createdAt: pastTs(),
+      updatedAt: pastTs(),
+    })
+  );
+
+  // Neither customer nor merchant can self-confirm manual payment
+  await assertFails(
+    aliceDb.collection("orders").doc("ord_manual_ok").update({
+      paymentConfirmedByAdmin: true,
+      updatedAt: pastTs(500),
+    })
+  );
+  await assertFails(
+    merchantDb.collection("orders").doc("ord_manual_ok").update({
+      paymentConfirmedByAdmin: true,
+      updatedAt: pastTs(500),
+    })
+  );
+
+  // Admin verifies receipt and confirms manual transfer
+  await assertSucceeds(
+    superAdminDb.collection("orders").doc("ord_manual_ok").update({
+      paymentConfirmedByAdmin: true,
+      paymentAdminNote: "تمت مطابقة وصل الماستركارد يدوياً",
+      paymentConfirmedByUid: SUPER_ADMIN_UID,
+      paymentConfirmedAtMs: Date.now(),
+      updatedAt: pastTs(300),
+    })
+  );
+});

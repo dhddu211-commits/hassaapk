@@ -321,7 +321,7 @@ class HassaRepository(
       val uid = requireUserId()
       val storeErr = HassaValidation.validateStoreInput(store.storeName, store.ownerName, store.phone, store.address)
       if (storeErr != null) return Result.failure(IllegalArgumentException(storeErr))
-      val payErr = HassaValidation.validateSubscriptionPaymentInput(transferReference)
+      val payErr = HassaValidation.validateManualSubscriptionReceipt(transferReference, receiptImageUrl)
       if (payErr != null) return Result.failure(IllegalArgumentException(payErr))
 
       val storeRef = db.collection("merchants").document()
@@ -347,7 +347,7 @@ class HassaRepository(
         subscriptionConfirmedByMerchant = false,
         subscriptionAdminReceiptUrl = "",
         subscriptionVerifiedAtMs = 0L,
-        subscriptionNote = "تم تقديم وصل الاشتراك الشهري ($payCode) بقيمة 10,000 د.ع للمراجعة والتفعيل",
+        subscriptionNote = "تم رفع صورة دليل الوصل يدويّاً ($payCode) بقيمة 10,000 د.ع للمراجعة وتفعيل المتجر من الإدارة",
       ).toCreateMap()
 
       val paymentMap = MerchantSubscriptionPayment(
@@ -411,7 +411,7 @@ class HassaRepository(
   ): Result<String> {
     return try {
       val uid = requireUserId()
-      val payErr = HassaValidation.validateSubscriptionPaymentInput(transferReference)
+      val payErr = HassaValidation.validateManualSubscriptionReceipt(transferReference, receiptImageUrl)
       if (payErr != null) return Result.failure(IllegalArgumentException(payErr))
       require(HassaValidation.isValidId(merchantId)) { "معرّف المتجر غير صالح" }
 
@@ -444,7 +444,7 @@ class HassaRepository(
         "subscriptionLastRef" to cleanRef,
         "subscriptionLastReceiptUrl" to cleanReceipt,
         "subscriptionConfirmedByMerchant" to false,
-        "subscriptionNote" to "تم إرسال وصل التجديد الشهري ($payCode) بقيمة 10,000 د.ع للمراجعة",
+        "subscriptionNote" to "تم إرسال صورة دليل الوصل يدوياً ($payCode) بقيمة 10,000 د.ع للمراجعة من الإدارة",
         "updatedAt" to FieldValue.serverTimestamp(),
       )
       if (!keepActiveIfValid) {
@@ -857,11 +857,19 @@ class HassaRepository(
     commissionPercentOverride: Double? = null,
     captainSharePercentOverride: Double? = null,
     customerDisplayNameOverride: String = "",
+    transferReference: String = "",
+    paymentReceiptUrl: String = "",
   ): Result<String> {
     return try {
       val uid = requireUserId()
       require(items.isNotEmpty()) { "السلة فارغة" }
       require(deliveryAddress.isNotBlank()) { "يرجى تحديد عنوان التوصيل" }
+      val manualPayErr = HassaValidation.validateOrderManualPayment(
+        paymentMethod = paymentMethod,
+        transferReference = transferReference,
+        receiptImageUrl = paymentReceiptUrl,
+      )
+      if (manualPayErr != null) return Result.failure(IllegalArgumentException(manualPayErr))
 
       // Authoritative pricing verification from Firestore product prices + live zone/platform config
       val verifiedSubtotal = items.sumOf { (product, qty) ->
@@ -893,6 +901,10 @@ class HassaRepository(
         customerLng = customerLng?.takeIf { it in -180.0..180.0 },
         notes = notes.trim().take(400),
         paymentMethod = paymentMethod.name,
+        transferReference = if (paymentMethod.isManualTransfer()) transferReference.trim().take(80) else "",
+        paymentReceiptUrl = if (paymentMethod.isManualTransfer()) paymentReceiptUrl.trim().take(120_000) else "",
+        paymentConfirmedByAdmin = false,
+        paymentConfirmedAtMs = 0L,
         couponCode = couponCode.trim().uppercase(),
         itemsSummary = summary.take(1000),
         itemCount = totalCount,
@@ -1075,6 +1087,48 @@ class HassaRepository(
         targetCollection = "orders",
         targetId = orderId,
         afterSummary = "${status.labelAr}${if (captainUid.isNotBlank()) " • الكابتن: $captainUid" else ""}",
+      )
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, "orders/$orderId")
+      Result.failure(e)
+    }
+  }
+
+  suspend fun adminConfirmOrderManualPayment(
+    orderId: String,
+    confirmed: Boolean,
+    adminNote: String = "",
+  ): Result<Unit> {
+    return try {
+      val uid = requireUserId()
+      val now = System.currentTimeMillis()
+      val cleanNote = adminNote.trim().take(400)
+      val effectiveNote = cleanNote.ifBlank {
+        if (confirmed) "تم التحقق من وصل الحوالة اليدوية يدوياً من الإدارة" else "بانتظار إعادة التحقق من الحوالة اليدوية"
+      }
+      db.collection("orders").document(orderId).update(
+        mapOf(
+          "paymentConfirmedByAdmin" to confirmed,
+          "paymentAdminNote" to effectiveNote,
+          "paymentConfirmedByUid" to if (confirmed) uid else "",
+          "paymentConfirmedAtMs" to if (confirmed) now else 0L,
+          "updatedAt" to FieldValue.serverTimestamp(),
+        ),
+      ).await()
+      writeAuditLog(
+        actorUid = uid,
+        actorRole = "FINANCE_MANAGER",
+        action = "CONFIRM_ORDER_MANUAL_PAYMENT",
+        targetCollection = "orders",
+        targetId = orderId,
+        afterSummary = if (confirmed) {
+          "تأكيد استلام الحوالة اليدوية للطلب $orderId"
+        } else {
+          "إلغاء تأكيد الحوالة للطلب $orderId: ${cleanNote.ifBlank { "مراجعة يدوية" }}"
+        },
       )
       Result.success(Unit)
     } catch (e: CancellationException) {

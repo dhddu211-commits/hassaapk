@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.ReceiptLong
@@ -64,12 +65,178 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.hassa.shared.core.HassaPricingEngine
 import com.hassa.shared.core.HassaSubscriptionConfig
 import com.hassa.shared.core.HassaSubscriptionEngine
 import com.hassa.shared.core.MerchantSubscriptionStatus
 import com.hassa.shared.models.MerchantStore
 import com.hassa.shared.utilities.HassaAsyncOrDataImage
 import kotlinx.coroutines.delay
+
+@Composable
+fun HassaMasterCardTransferCard(
+  isAr: Boolean = true,
+  amountIqd: Long = HassaSubscriptionConfig.MONTHLY_FEE_IQD,
+  title: String = if (isAr) {
+    "الدفع والتحويل اليدوي — مصرف الرافدين (ماستركارد)"
+  } else {
+    "Manual Bank Transfer — Rafidain MasterCard"
+  },
+  subtitle: String = if (isAr) {
+    "الدفع يدوي بالكامل على رقم البطاقة أدناه (بدون بوابة دفع مباشر)، ثم رفع صورة دليل الوصل لكي تراجعها الإدارة وتفعل المتجر."
+  } else {
+    "Manual transfer directly to the card below (no direct payment gateway), then upload receipt proof for Admin manual activation."
+  },
+  modifier: Modifier = Modifier,
+) {
+  val clipboard = LocalClipboardManager.current
+  var copied by remember { mutableStateOf(false) }
+
+  LaunchedEffect(copied) {
+    if (copied) {
+      delay(2000L)
+      copied = false
+    }
+  }
+
+  Surface(
+    color = Color(0xFF0F6B3E),
+    shape = RoundedCornerShape(16.dp),
+    border = BorderStroke(1.5.dp, HassaPalette.PrimaryYellow),
+    modifier = modifier.fillMaxWidth(),
+  ) {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(14.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          modifier = Modifier.weight(1f),
+        ) {
+          Icon(
+            imageVector = Icons.Default.CreditCard,
+            contentDescription = title,
+            tint = HassaPalette.PrimaryYellow,
+            modifier = Modifier.size(22.dp),
+          )
+          Column {
+            Text(
+              text = title,
+              style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+              color = Color.White,
+            )
+            Text(
+              text = if (isAr) HassaSubscriptionConfig.BANK_NAME_AR else HassaSubscriptionConfig.BANK_NAME_EN,
+              style = MaterialTheme.typography.labelSmall,
+              color = Color.White.copy(alpha = 0.85f),
+            )
+          }
+        }
+        Surface(
+          color = HassaPalette.PrimaryYellow,
+          shape = RoundedCornerShape(10.dp),
+        ) {
+          Text(
+            text = HassaPricingEngine.formatIqd(amountIqd, isAr),
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
+            color = HassaPalette.Navy,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+          )
+        }
+      }
+
+      Text(
+        text = subtitle,
+        style = MaterialTheme.typography.bodySmall,
+        color = Color.White.copy(alpha = 0.92f),
+      )
+
+      Surface(
+        color = Color(0xFF0A4D2C),
+        shape = RoundedCornerShape(12.dp),
+        onClick = {
+          clipboard.setText(AnnotatedString(HassaSubscriptionConfig.MASTERCARD_NUMBER))
+          copied = true
+        },
+        modifier = Modifier
+          .fillMaxWidth()
+          .heightIn(min = 50.dp)
+          .testTag("copy_mastercard_number_button"),
+      ) {
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Column {
+            Text(
+              text = if (isAr) "رقم بطاقة الماستركارد (اضغط للنسخ)" else "MasterCard Number (Tap to copy)",
+              style = MaterialTheme.typography.labelSmall,
+              color = Color.White.copy(alpha = 0.78f),
+            )
+            Text(
+              text = HassaSubscriptionConfig.MASTERCARD_NUMBER,
+              style = MaterialTheme.typography.titleLarge.copy(
+                fontWeight = FontWeight.Black,
+                fontFamily = FontFamily.Monospace,
+              ),
+              color = HassaPalette.PrimaryYellow,
+            )
+          }
+          Surface(
+            color = if (copied) Color(0xFF16A34A) else HassaPalette.PrimaryYellow,
+            shape = RoundedCornerShape(8.dp),
+          ) {
+            Row(
+              modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+              Icon(
+                imageVector = if (copied) Icons.Default.Check else Icons.Default.ContentCopy,
+                contentDescription = if (isAr) "نسخ رقم البطاقة" else "Copy card number",
+                tint = if (copied) Color.White else HassaPalette.Navy,
+                modifier = Modifier.size(16.dp),
+              )
+              Text(
+                text = if (copied) (if (isAr) "تم النسخ" else "Copied") else (if (isAr) "نسخ" else "Copy"),
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                color = if (copied) Color.White else HassaPalette.Navy,
+              )
+            }
+          }
+        }
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text(
+          text = if (isAr) "اسم صاحب البطاقة: ${HassaSubscriptionConfig.MASTERCARD_HOLDER}" else "Holder: ${HassaSubscriptionConfig.MASTERCARD_HOLDER}",
+          style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+          color = Color.White,
+        )
+        Text(
+          text = if (isAr) "تأكيد يدوي من الإدارة" else "Manual Admin Verification",
+          style = MaterialTheme.typography.labelSmall,
+          color = HassaPalette.PrimaryYellow,
+        )
+      }
+    }
+  }
+}
 
 data class HassaZoomedImageSpec(
   val imageSource: String,

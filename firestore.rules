@@ -407,6 +407,12 @@ service cloud.firestore {
         && data.zoneId is string
         && data.deliveryAddress is string && data.deliveryAddress.size() >= 1 && data.deliveryAddress.size() <= 300
         && data.paymentMethod is string
+        && (!('transferReference' in data) || (data.transferReference is string && data.transferReference.size() <= 80))
+        && (!('paymentReceiptUrl' in data) || (data.paymentReceiptUrl is string && data.paymentReceiptUrl.size() <= 120000))
+        && (!('paymentConfirmedByAdmin' in data) || data.paymentConfirmedByAdmin is bool)
+        && (!('paymentAdminNote' in data) || (data.paymentAdminNote is string && data.paymentAdminNote.size() <= 400))
+        && (!('paymentConfirmedByUid' in data) || (data.paymentConfirmedByUid is string && data.paymentConfirmedByUid.size() <= 128))
+        && (!('paymentConfirmedAtMs' in data) || (data.paymentConfirmedAtMs is int && data.paymentConfirmedAtMs >= 0))
         && data.itemsSummary is string && data.itemsSummary.size() >= 1 && data.itemsSummary.size() <= 1000
         && data.itemCount is int && data.itemCount >= 1
         && data.subtotalIqd is int && data.subtotalIqd >= 0
@@ -448,8 +454,19 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/merchants/$(incoming().merchantId))
         && get(/databases/$(database)/documents/merchants/$(incoming().merchantId)).data.ownerUid == incoming().merchantOwnerUid
         && get(/databases/$(database)/documents/merchants/$(incoming().merchantId)).data.approvalStatus == 'APPROVED'
+        && (!('paymentConfirmedByAdmin' in incoming()) || incoming().paymentConfirmedByAdmin == false)
+        && (!('paymentConfirmedByUid' in incoming()) || incoming().paymentConfirmedByUid == '')
+        && (!('paymentConfirmedAtMs' in incoming()) || incoming().paymentConfirmedAtMs == 0)
+        && (!('paymentAdminNote' in incoming()) || incoming().paymentAdminNote == '')
+        && (incoming().paymentMethod != 'MASTERCARD_MANUAL'
+          || ('transferReference' in incoming()
+            && incoming().transferReference is string
+            && incoming().transferReference.size() >= 3
+            && 'paymentReceiptUrl' in incoming()
+            && incoming().paymentReceiptUrl is string
+            && incoming().paymentReceiptUrl.size() >= 10))
         && incoming().keys().hasAll(['customerUid', 'customerName', 'merchantId', 'merchantName', 'merchantOwnerUid', 'zoneId', 'deliveryAddress', 'paymentMethod', 'itemsSummary', 'itemCount', 'subtotalIqd', 'deliveryFeeIqd', 'totalIqd', 'status', 'createdAt', 'updatedAt'])
-        && incoming().keys().hasOnly(['customerUid', 'customerName', 'merchantId', 'merchantName', 'merchantOwnerUid', 'captainUid', 'zoneId', 'categoryId', 'deliveryAddress', 'customerLat', 'customerLng', 'notes', 'paymentMethod', 'couponCode', 'itemsSummary', 'itemCount', 'subtotalIqd', 'discountIqd', 'deliveryFeeIqd', 'commissionIqd', 'captainEarningIqd', 'totalIqd', 'dispatchOpen', 'status', 'rating', 'reviewText', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['customerUid', 'customerName', 'merchantId', 'merchantName', 'merchantOwnerUid', 'captainUid', 'zoneId', 'categoryId', 'deliveryAddress', 'customerLat', 'customerLng', 'notes', 'paymentMethod', 'transferReference', 'paymentReceiptUrl', 'paymentConfirmedByAdmin', 'paymentAdminNote', 'paymentConfirmedByUid', 'paymentConfirmedAtMs', 'couponCode', 'itemsSummary', 'itemCount', 'subtotalIqd', 'discountIqd', 'deliveryFeeIqd', 'commissionIqd', 'captainEarningIqd', 'totalIqd', 'dispatchOpen', 'status', 'rating', 'reviewText', 'createdAt', 'updatedAt'])
         && isValidHassaOrder(incoming());
       allow update: if isValidId(orderId) && isSignedIn()
         && incoming().customerUid == existing().customerUid
@@ -463,7 +480,11 @@ service cloud.firestore {
             && existing().status == 'DELIVERED'
             && incoming().status == 'DELIVERED'
             && incoming().diff(existing()).affectedKeys().hasOnly(['rating', 'reviewText', 'updatedAt']))
-          // Active non-terminal workflow transitions (or Super Admin override via hasStaffRole)
+          // Staff manual payment confirmation even when order is already delivered
+          || (hasStaffRole(['SUPER_ADMIN', 'ADMIN', 'FINANCE_MANAGER', 'OPERATIONS_MANAGER'])
+            && incoming().status == existing().status
+            && incoming().diff(existing()).affectedKeys().hasOnly(['paymentConfirmedByAdmin', 'paymentAdminNote', 'paymentConfirmedByUid', 'paymentConfirmedAtMs', 'updatedAt']))
+          // Active non-terminal workflow transitions
           || (!(existing().status in ['DELIVERED', 'CANCELLED', 'REJECTED'])
             && (
               (existing().merchantOwnerUid == request.auth.uid
@@ -481,8 +502,8 @@ service cloud.firestore {
                 && existing().status in ['CREATED', 'MERCHANT_ACCEPTED']
                 && incoming().status == 'CANCELLED'
                 && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'dispatchOpen', 'updatedAt']))
-              || (hasStaffRole(['SUPER_ADMIN', 'ADMIN', 'OPERATIONS_MANAGER', 'AREA_MANAGER', 'SUPPORT_AGENT'])
-                && incoming().diff(existing()).affectedKeys().hasOnly(['captainUid', 'dispatchOpen', 'status', 'deliveryFeeIqd', 'totalIqd', 'updatedAt']))
+              || (hasStaffRole(['SUPER_ADMIN', 'ADMIN', 'OPERATIONS_MANAGER', 'AREA_MANAGER', 'SUPPORT_AGENT', 'FINANCE_MANAGER'])
+                && incoming().diff(existing()).affectedKeys().hasOnly(['captainUid', 'dispatchOpen', 'status', 'deliveryFeeIqd', 'totalIqd', 'paymentConfirmedByAdmin', 'paymentAdminNote', 'paymentConfirmedByUid', 'paymentConfirmedAtMs', 'updatedAt']))
             )
           )
         );

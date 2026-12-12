@@ -8,6 +8,7 @@ import com.hassa.shared.core.ApprovalStatus
 import com.hassa.shared.core.HassaCategory
 import com.hassa.shared.core.HassaSubscriptionConfig
 import com.hassa.shared.core.HassaSubscriptionEngine
+import com.hassa.shared.core.HassaValidation
 import com.hassa.shared.core.NinevehZone
 import com.hassa.shared.core.OrderStatus
 import com.hassa.shared.core.UiState
@@ -198,6 +199,10 @@ class MerchantViewModel(
     receiptImageUrl: String = "",
   ) {
     viewModelScope.launch {
+      HassaValidation.validateManualSubscriptionReceipt(transferReference, receiptImageUrl)?.let { err ->
+        _actionMessage.value = err
+        return@launch
+      }
       _isBusy.value = true
       repository.registerMerchantStoreWithSubscription(
         store = MerchantStore(
@@ -217,7 +222,7 @@ class MerchantViewModel(
         transferReference = transferReference,
         receiptImageUrl = receiptImageUrl,
       ).onSuccess { createdStoreId ->
-        _actionMessage.value = "تم تسجيل المتجر وإرسال حوالة الاشتراك الشهري (10,000 د.ع) للمراجعة والتفعيل • معرّف المتجر: ${createdStoreId.take(8)}"
+        _actionMessage.value = "تم تسجيل المتجر وإرسال حوالة الاشتراك الشهري ودليل الوصل للمراجعة والتأكيد اليدوي من الإدارة • معرّف المتجر: ${createdStoreId.take(8)}"
       }.onFailure {
         _actionMessage.value = it.unwrapFirestoreMessage("تعذر إتمام تسجيل المتجر والاشتراك")
       }
@@ -233,6 +238,10 @@ class MerchantViewModel(
     receiptImageUrl: String = "",
   ) {
     viewModelScope.launch {
+      HassaValidation.validateManualSubscriptionReceipt(transferReference, receiptImageUrl)?.let { err ->
+        _actionMessage.value = err
+        return@launch
+      }
       _isBusy.value = true
       val stillValid = HassaSubscriptionEngine.isSubscriptionActive(store)
       repository.submitMerchantSubscriptionPayment(
@@ -245,7 +254,7 @@ class MerchantViewModel(
         receiptImageUrl = receiptImageUrl,
         keepActiveIfValid = stillValid,
       ).onSuccess {
-        _actionMessage.value = "تم إرسال وصل الاشتراك الشهري (10,000 د.ع) وكود الطلب للمراجعة والتجديد 30 يوماً"
+        _actionMessage.value = "تم إرسال دليل الوصل للاشتراك الشهري (10,000 د.ع) للمراجعة والتأكيد اليدوي من الإدارة"
       }.onFailure {
         _actionMessage.value = it.unwrapFirestoreMessage("تعذر إرسال وصل الاشتراك")
       }

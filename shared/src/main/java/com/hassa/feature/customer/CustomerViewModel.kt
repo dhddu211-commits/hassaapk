@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.hassa.shared.core.ApprovalStatus
 import com.hassa.shared.core.HassaCategory
 import com.hassa.shared.core.HassaPricingEngine
 import com.hassa.shared.core.NinevehZone
@@ -17,6 +18,7 @@ import com.hassa.shared.models.CustomRequest
 import com.hassa.shared.models.HassaOrder
 import com.hassa.shared.models.MerchantOffer
 import com.hassa.shared.models.MerchantStore
+import com.hassa.shared.models.MerchantSubscriptionPayment
 import com.hassa.shared.models.PlatformSettings
 import com.hassa.shared.models.ProductItem
 import com.hassa.shared.models.SupportTicket
@@ -58,6 +60,8 @@ data class CustomerCartState(
   val deliveryLat: Double? = null,
   val deliveryLng: Double? = null,
   val notes: String = "",
+  val transferReference: String = "",
+  val paymentReceiptDataUri: String = "",
 ) {
   val itemCount: Int get() = items.sumOf { it.quantity }
   val subtotalIqd: Long get() = items.sumOf { it.product.priceIqd * it.quantity }
@@ -130,6 +134,16 @@ class CustomerViewModel(
   val supportTicketsState: StateFlow<UiState<List<SupportTicket>>> =
     observeWithRetry("tickets", "تعذر تحميل تذاكر الدعم") {
       repository.observeMySupportTickets(currentUserId)
+    }
+
+  val myStoresState: StateFlow<UiState<List<MerchantStore>>> =
+    observeWithRetry("my_stores", "تعذر تحميل طلبات تفعيل المتجر") {
+      repository.observeOwnerMerchants(currentUserId)
+    }
+
+  val mySubscriptionsState: StateFlow<UiState<List<MerchantSubscriptionPayment>>> =
+    observeWithRetry("my_subscriptions", "تعذر تحميل سجل وصولات التفعيل") {
+      repository.observeMyMerchantSubscriptions(currentUserId)
     }
 
   private val _selectedZone = MutableStateFlow(NinevehZone.QAYYARAH)
@@ -288,12 +302,16 @@ class CustomerViewModel(
     address: String? = null,
     notes: String? = null,
     paymentMethod: PaymentMethod? = null,
+    transferReference: String? = null,
+    paymentReceiptDataUri: String? = null,
   ) {
     _cart.update {
       it.copy(
         deliveryAddress = address ?: it.deliveryAddress,
         notes = notes ?: it.notes,
         paymentMethod = paymentMethod ?: it.paymentMethod,
+        transferReference = transferReference ?: it.transferReference,
+        paymentReceiptDataUri = paymentReceiptDataUri ?: it.paymentReceiptDataUri,
       )
     }
   }
@@ -442,6 +460,8 @@ class CustomerViewModel(
         commissionPercentOverride = merchant.commissionPercent.takeIf { it > 0.0 } ?: platform?.defaultCommissionPercent,
         captainSharePercentOverride = platform?.captainSharePercent,
         customerDisplayNameOverride = profileName,
+        transferReference = c.transferReference,
+        paymentReceiptUrl = c.paymentReceiptDataUri,
       )
       _isSubmitting.value = false
       result.onSuccess {
@@ -450,7 +470,11 @@ class CustomerViewModel(
           deliveryLat = finalLat,
           deliveryLng = finalLng,
         )
-        _actionMessage.value = "تم إرسال طلبك بنجاح! يمكنك متابعة الكابتن على الخريطة"
+        _actionMessage.value = if (c.paymentMethod.isManualTransfer()) {
+          "تم إرسال الطلب وصورة وصل التحويل اليدوي للإدارة للمراجعة والتأكيد"
+        } else {
+          "تم إرسال طلبك بنجاح! يمكنك متابعة الكابتن على الخريطة"
+        }
         onSuccess()
       }.onFailure { err ->
         _actionMessage.value = err.unwrapFirestoreMessage("تعذر إتمام الطلب")
@@ -567,6 +591,85 @@ class CustomerViewModel(
       repository.updateUserProfile(displayName, phone, zone.id)
         .onSuccess { _actionMessage.value = "تم تحديث الملف الشخصي" }
         .onFailure { _actionMessage.value = it.unwrapFirestoreMessage("تعذر تحديث البيانات") }
+    }
+  }
+
+  fun submitStoreActivationFromCustomer(
+    ownerName: String,
+    storeName: String,
+    phone: String,
+    category: HassaCategory,
+    zone: NinevehZone,
+    address: String,
+    senderName: String,
+    senderCardOrPhone: String,
+    transferReference: String,
+    receiptImageUrl: String,
+    onSuccess: () -> Unit = {},
+  ) {
+    viewModelScope.launch {
+      _isSubmitting.value = true
+      repository.registerMerchantStoreWithSubscription(
+        store = MerchantStore(
+          ownerName = ownerName.trim(),
+          storeName = storeName.trim(),
+          phone = phone.trim(),
+          categoryId = category.id,
+          zoneId = zone.id,
+          address = address.trim(),
+          approvalStatus = ApprovalStatus.PENDING.name,
+          openNow = false,
+        ),
+        senderName = senderName.ifBlank { ownerName.trim() },
+        senderCardOrPhone = senderCardOrPhone,
+        transferReference = transferReference,
+        receiptImageUrl = receiptImageUrl,
+      ).onSuccess {
+        _actionMessage.value = "تم إرسال طلب المتجر وصورة دليل الوصل إلى الإدارة للمراجعة والتفعيل اليدوي"
+        onSuccess()
+      }.onFailure { err ->
+        _actionMessage.value = err.unwrapFirestoreMessage("تعذر إرسال صورة الوصل وطلب التفعيل")
+      }
+      _isSubmitting.value = false
+    }
+  }
+
+  fun submitExistingStoreActivationProof(
+    store: MerchantStore,
+    senderName: String,
+    senderCardOrPhone: String,
+    transferReference: String,
+    receiptImageUrl: String,
+    onSuccess: () -> Unit = {},
+  ) {
+    viewModelScope.launch {
+      _isSubmitting.value = true
+      repository.submitMerchantSubscriptionPayment(
+        merchantId = store.id,
+        storeName = store.storeName,
+        ownerName = store.ownerName,
+        senderName = senderName.ifBlank { store.ownerName },
+        senderCardOrPhone = senderCardOrPhone,
+        transferReference = transferReference,
+        receiptImageUrl = receiptImageUrl,
+        keepActiveIfValid = false,
+      ).onSuccess {
+        _actionMessage.value = "تم رفع صورة دليل الوصل إلى الإدارة لمراجعته وتفعيل المتجر"
+        onSuccess()
+      }.onFailure { err ->
+        _actionMessage.value = err.unwrapFirestoreMessage("تعذر إرسال صورة الوصل")
+      }
+      _isSubmitting.value = false
+    }
+  }
+
+  fun confirmStoreActivationCode(merchantId: String, enteredCode: String) {
+    viewModelScope.launch {
+      _isSubmitting.value = true
+      repository.confirmMerchantActivationCode(merchantId, enteredCode)
+        .onSuccess { _actionMessage.value = "تمت مطابقة وتأكيد كود تفعيل المتجر بنجاح ✓" }
+        .onFailure { _actionMessage.value = it.unwrapFirestoreMessage("تعذر تأكيد كود التفعيل") }
+      _isSubmitting.value = false
     }
   }
 }
