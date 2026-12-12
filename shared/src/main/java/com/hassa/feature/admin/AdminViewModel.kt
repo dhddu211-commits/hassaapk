@@ -7,6 +7,7 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import com.hassa.shared.core.ApprovalStatus
 import com.hassa.shared.core.HassaRbacEngine
 import com.hassa.shared.core.HassaRole
+import com.hassa.shared.core.HassaSubscriptionEngine
 import com.hassa.shared.core.OrderStatus
 import com.hassa.shared.core.UiState
 import com.hassa.shared.core.formatSettlementStatus
@@ -182,17 +183,49 @@ class AdminViewModel(
     }
   }
 
-  fun approveMerchant(merchantId: String, status: ApprovalStatus, commissionPercent: Double?) {
+  fun approveMerchant(
+    merchantId: String,
+    status: ApprovalStatus,
+    commissionPercent: Double?,
+    reasonNote: String = "",
+  ) {
     runAction("تم تحديث حالة المتجر (${status.labelAr})") {
-      repository.updateMerchantApproval(merchantId, status, commissionPercent)
+      repository.updateMerchantApproval(merchantId, status, commissionPercent, reasonNote)
     }
   }
 
-  fun reviewMerchantSubscription(paymentId: String, merchantId: String, approved: Boolean, adminNote: String) {
+  fun reviewMerchantSubscription(
+    paymentId: String,
+    merchantId: String,
+    approved: Boolean,
+    adminNote: String,
+    confirmationCode: String = "",
+    adminReceiptImageUrl: String = "",
+    activateStoreNow: Boolean = true,
+    commissionPercent: Double? = null,
+  ) {
+    val resolvedCode = if (approved) {
+      confirmationCode.trim().take(40).ifBlank { HassaSubscriptionEngine.generateConfirmationCode() }
+    } else {
+      ""
+    }
     runAction(
-      if (approved) "تم تأكيد الدفع (10,000 د.ع) وتفعيل اشتراك المتجر لمدة 30 يوماً" else "تم رفض حوالة الاشتراك وإبلاغ التاجر",
+      if (approved) {
+        "تم تأكيد الدفع (10,000 د.ع) وإصدار كود التفعيل: $resolvedCode"
+      } else {
+        "تم رفض حوالة الاشتراك وإبلاغ التاجر"
+      },
     ) {
-      repository.reviewMerchantSubscriptionPayment(paymentId, merchantId, approved, adminNote)
+      repository.reviewMerchantSubscriptionPayment(
+        paymentId = paymentId,
+        merchantId = merchantId,
+        approved = approved,
+        adminNote = adminNote,
+        confirmationCode = resolvedCode,
+        adminReceiptImageUrl = adminReceiptImageUrl,
+        activateStoreNow = activateStoreNow,
+        commissionPercent = commissionPercent,
+      )
     }
   }
 

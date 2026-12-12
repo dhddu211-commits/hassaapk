@@ -102,4 +102,112 @@ class HassaEcosystemTest {
     assertNotNull(HassaValidation.validateSubscriptionPaymentInput("12"))
     assertNull(HassaValidation.validateSubscriptionPaymentInput("MC-9227751154"))
   }
+
+  @Test
+  fun subscriptionCodeGenerationMatchingAndNotificationTrackingWorkEndToEnd() {
+    val payCode = HassaSubscriptionEngine.generatePaymentCode()
+    assertTrue("Expected PAY- prefix, got $payCode", payCode.startsWith("PAY-"))
+    assertTrue(payCode.length >= 8)
+
+    val confCode = HassaSubscriptionEngine.generateConfirmationCode()
+    assertTrue("Expected HSA- prefix, got $confCode", confCode.startsWith("HSA-"))
+    assertTrue(confCode.length >= 8)
+
+    assertNotNull(HassaValidation.validateConfirmationCode("AB"))
+    assertNull(HassaValidation.validateConfirmationCode(confCode))
+
+    val emptyStore = MerchantStore(id = "s_empty")
+    assertFalse(HassaSubscriptionEngine.matchesConfirmationCode(emptyStore, confCode))
+
+    val pendingStore = MerchantStore(
+      id = "s_code",
+      storeName = "أفران القيارة",
+      subscriptionStatus = MerchantSubscriptionStatus.PENDING_VERIFICATION.name,
+    )
+    val pendingSub = com.hassa.shared.models.MerchantSubscriptionPayment(
+      id = "pay_sub_test",
+      merchantId = "s_code",
+      storeName = "أفران القيارة",
+      paymentCode = payCode,
+      receiptImageUrl = "data:image/jpeg;base64,rec",
+      status = "PENDING_VERIFICATION",
+    )
+
+    val merchantTracker = com.hassa.shared.notifications.HassaNotificationFeedTracker(
+      com.hassa.shared.core.HassaAppTarget.MERCHANT,
+      isAr = true,
+    )
+    merchantTracker.onMerchantStateUpdated(
+      context = null,
+      stores = listOf(pendingStore),
+      orders = emptyList(),
+      settlements = emptyList(),
+      subscriptions = listOf(pendingSub),
+    )
+
+    val activeStore = pendingStore.copy(
+      subscriptionStatus = MerchantSubscriptionStatus.ACTIVE.name,
+      subscriptionExpiresAtMs = System.currentTimeMillis() + HassaSubscriptionConfig.CYCLE_DURATION_MS,
+      subscriptionConfirmationCode = confCode,
+      subscriptionAdminReceiptUrl = "data:image/jpeg;base64,proof",
+    )
+    assertTrue(HassaSubscriptionEngine.matchesConfirmationCode(activeStore, "  ${confCode.lowercase()}  "))
+    assertFalse(HassaSubscriptionEngine.matchesConfirmationCode(activeStore, "HSA-000000"))
+    val approvedSub = pendingSub.copy(
+      status = "APPROVED",
+      confirmationCode = confCode,
+      adminReceiptImageUrl = "data:image/jpeg;base64,proof",
+    )
+    merchantTracker.onMerchantStateUpdated(
+      context = null,
+      stores = listOf(activeStore),
+      orders = emptyList(),
+      settlements = emptyList(),
+      subscriptions = listOf(approvedSub),
+    )
+
+    val activePayNotif = merchantTracker.notifications.value.firstOrNull { it.id == "mer_sub_pay_pay_sub_test_APPROVED" }
+    assertNotNull(activePayNotif)
+    assertTrue(activePayNotif!!.body.contains(confCode))
+    assertTrue(activePayNotif.body.contains("صورة التأكيد"))
+
+    val storeStatusNotif = merchantTracker.notifications.value.firstOrNull { it.id == "mer_sub_status_s_code_ACTIVE" }
+    assertNotNull(storeStatusNotif)
+    assertTrue(storeStatusNotif!!.body.contains(confCode))
+
+    val adminTracker = com.hassa.shared.notifications.HassaNotificationFeedTracker(
+      com.hassa.shared.core.HassaAppTarget.ADMIN,
+      isAr = true,
+    )
+    adminTracker.onAdminStateUpdated(
+      context = null,
+      orders = emptyList(),
+      merchants = emptyList(),
+      captains = emptyList(),
+      customRequests = emptyList(),
+      tickets = emptyList(),
+      subscriptions = emptyList(),
+    )
+    val adminPendingSub = com.hassa.shared.models.MerchantSubscriptionPayment(
+      id = "pay_sub_test",
+      merchantId = "s_code",
+      storeName = "أفران القيارة",
+      paymentCode = payCode,
+      receiptImageUrl = "data:image/jpeg;base64,rec",
+      status = "PENDING_VERIFICATION",
+    )
+    adminTracker.onAdminStateUpdated(
+      context = null,
+      orders = emptyList(),
+      merchants = emptyList(),
+      captains = emptyList(),
+      customRequests = emptyList(),
+      tickets = emptyList(),
+      subscriptions = listOf(adminPendingSub),
+    )
+    val adminSubNotif = adminTracker.notifications.value.firstOrNull { it.id == "adm_sub_pay_sub_test" }
+    assertNotNull(adminSubNotif)
+    assertTrue(adminSubNotif!!.body.contains(payCode))
+    assertTrue(adminSubNotif.body.contains("صورة الوصل"))
+  }
 }

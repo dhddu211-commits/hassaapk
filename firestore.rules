@@ -229,6 +229,12 @@ service cloud.firestore {
         && (!('subscriptionPaidMonths' in data) || (data.subscriptionPaidMonths is int && data.subscriptionPaidMonths >= 0))
         && (!('subscriptionLastRef' in data) || (data.subscriptionLastRef is string && data.subscriptionLastRef.size() <= 80))
         && (!('subscriptionLastReceiptUrl' in data) || (data.subscriptionLastReceiptUrl is string && data.subscriptionLastReceiptUrl.size() <= 120000))
+        && (!('subscriptionLastPaymentId' in data) || (data.subscriptionLastPaymentId is string && data.subscriptionLastPaymentId.size() <= 128))
+        && (!('subscriptionRequestCode' in data) || (data.subscriptionRequestCode is string && data.subscriptionRequestCode.size() <= 40))
+        && (!('subscriptionConfirmationCode' in data) || (data.subscriptionConfirmationCode is string && data.subscriptionConfirmationCode.size() <= 40))
+        && (!('subscriptionConfirmedByMerchant' in data) || data.subscriptionConfirmedByMerchant is bool)
+        && (!('subscriptionAdminReceiptUrl' in data) || (data.subscriptionAdminReceiptUrl is string && data.subscriptionAdminReceiptUrl.size() <= 120000))
+        && (!('subscriptionVerifiedAtMs' in data) || (data.subscriptionVerifiedAtMs is int && data.subscriptionVerifiedAtMs >= 0))
         && (!('subscriptionNote' in data) || (data.subscriptionNote is string && data.subscriptionNote.size() <= 400))
         && isValidTimestamp(data.createdAt)
         && isValidTimestamp(data.updatedAt);
@@ -249,10 +255,14 @@ service cloud.firestore {
             && (!('subscriptionStatus' in incoming()) || incoming().subscriptionStatus in ['UNPAID', 'PENDING_VERIFICATION'])
             && (!('subscriptionExpiresAtMs' in incoming()) || incoming().subscriptionExpiresAtMs == 0)
             && (!('subscriptionPaidMonths' in incoming()) || incoming().subscriptionPaidMonths == 0)
+            && (!('subscriptionConfirmationCode' in incoming()) || incoming().subscriptionConfirmationCode == '')
+            && (!('subscriptionConfirmedByMerchant' in incoming()) || incoming().subscriptionConfirmedByMerchant == false)
+            && (!('subscriptionAdminReceiptUrl' in incoming()) || incoming().subscriptionAdminReceiptUrl == '')
+            && (!('subscriptionVerifiedAtMs' in incoming()) || incoming().subscriptionVerifiedAtMs == 0)
           )
         )
         && incoming().keys().hasAll(['ownerUid', 'ownerName', 'storeName', 'categoryId', 'zoneId', 'address', 'phone', 'openNow', 'approvalStatus', 'createdAt', 'updatedAt'])
-        && incoming().keys().hasOnly(['ownerUid', 'ownerName', 'storeName', 'categoryId', 'zoneId', 'address', 'phone', 'description', 'workingHours', 'logoUrl', 'openNow', 'approvalStatus', 'ratingAvg', 'ratingCount', 'commissionPercent', 'subscriptionStatus', 'subscriptionFeeIqd', 'subscriptionExpiresAtMs', 'subscriptionPaidMonths', 'subscriptionLastRef', 'subscriptionLastReceiptUrl', 'subscriptionNote', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['ownerUid', 'ownerName', 'storeName', 'categoryId', 'zoneId', 'address', 'phone', 'description', 'workingHours', 'logoUrl', 'openNow', 'approvalStatus', 'ratingAvg', 'ratingCount', 'commissionPercent', 'subscriptionStatus', 'subscriptionFeeIqd', 'subscriptionExpiresAtMs', 'subscriptionPaidMonths', 'subscriptionLastRef', 'subscriptionLastReceiptUrl', 'subscriptionLastPaymentId', 'subscriptionRequestCode', 'subscriptionConfirmationCode', 'subscriptionConfirmedByMerchant', 'subscriptionAdminReceiptUrl', 'subscriptionVerifiedAtMs', 'subscriptionNote', 'createdAt', 'updatedAt'])
         && isValidMerchantStore(incoming());
       allow update: if isValidId(merchantId) && isSignedIn()
         && isValidMerchantStore(incoming())
@@ -260,15 +270,19 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && (
           (hasStaffRole(['SUPER_ADMIN', 'ADMIN', 'MERCHANT_MANAGER', 'FINANCE_MANAGER'])
-            && incoming().diff(existing()).affectedKeys().hasOnly(['ownerName', 'storeName', 'categoryId', 'zoneId', 'address', 'phone', 'description', 'workingHours', 'logoUrl', 'openNow', 'approvalStatus', 'commissionPercent', 'subscriptionStatus', 'subscriptionFeeIqd', 'subscriptionExpiresAtMs', 'subscriptionPaidMonths', 'subscriptionLastRef', 'subscriptionLastReceiptUrl', 'subscriptionNote', 'updatedAt']))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['ownerName', 'storeName', 'categoryId', 'zoneId', 'address', 'phone', 'description', 'workingHours', 'logoUrl', 'openNow', 'approvalStatus', 'commissionPercent', 'subscriptionStatus', 'subscriptionFeeIqd', 'subscriptionExpiresAtMs', 'subscriptionPaidMonths', 'subscriptionLastRef', 'subscriptionLastReceiptUrl', 'subscriptionLastPaymentId', 'subscriptionRequestCode', 'subscriptionConfirmationCode', 'subscriptionConfirmedByMerchant', 'subscriptionAdminReceiptUrl', 'subscriptionVerifiedAtMs', 'subscriptionNote', 'updatedAt']))
           || (existing().ownerUid == request.auth.uid
             && incoming().approvalStatus == existing().approvalStatus
             && (!('subscriptionExpiresAtMs' in incoming()) || incoming().subscriptionExpiresAtMs == existing().get('subscriptionExpiresAtMs', 0))
             && (!('subscriptionPaidMonths' in incoming()) || incoming().subscriptionPaidMonths == existing().get('subscriptionPaidMonths', 0))
             && (!('subscriptionFeeIqd' in incoming()) || incoming().subscriptionFeeIqd == existing().get('subscriptionFeeIqd', 10000))
+            && (!('subscriptionConfirmationCode' in incoming().diff(existing()).affectedKeys()))
+            && (!('subscriptionAdminReceiptUrl' in incoming().diff(existing()).affectedKeys()))
+            && (!('subscriptionVerifiedAtMs' in incoming().diff(existing()).affectedKeys()))
+            && (!('subscriptionConfirmedByMerchant' in incoming().diff(existing()).affectedKeys()) || incoming().subscriptionConfirmedByMerchant == false || existing().get('subscriptionConfirmationCode', '') != '')
             && (!('subscriptionStatus' in incoming()) || incoming().subscriptionStatus == existing().get('subscriptionStatus', 'UNPAID') || incoming().subscriptionStatus == 'PENDING_VERIFICATION')
             && (incoming().openNow == false || (existing().approvalStatus == 'APPROVED' && existing().get('subscriptionStatus', 'UNPAID') == 'ACTIVE'))
-            && incoming().diff(existing()).affectedKeys().hasOnly(['ownerName', 'storeName', 'categoryId', 'zoneId', 'address', 'phone', 'description', 'workingHours', 'logoUrl', 'openNow', 'subscriptionStatus', 'subscriptionLastRef', 'subscriptionLastReceiptUrl', 'subscriptionNote', 'updatedAt']))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['ownerName', 'storeName', 'categoryId', 'zoneId', 'address', 'phone', 'description', 'workingHours', 'logoUrl', 'openNow', 'subscriptionStatus', 'subscriptionLastRef', 'subscriptionLastReceiptUrl', 'subscriptionLastPaymentId', 'subscriptionRequestCode', 'subscriptionConfirmedByMerchant', 'subscriptionNote', 'updatedAt']))
         );
       allow delete: if isValidId(merchantId) && isSuperAdmin();
 
@@ -631,10 +645,15 @@ service cloud.firestore {
         && (!('senderCardOrPhone' in data) || (data.senderCardOrPhone is string && data.senderCardOrPhone.size() <= 60))
         && data.transferReference is string && data.transferReference.size() >= 3 && data.transferReference.size() <= 80
         && (!('receiptImageUrl' in data) || (data.receiptImageUrl is string && data.receiptImageUrl.size() <= 120000))
+        && (!('paymentCode' in data) || (data.paymentCode is string && data.paymentCode.size() <= 40))
+        && (!('confirmationCode' in data) || (data.confirmationCode is string && data.confirmationCode.size() <= 40))
+        && (!('adminReceiptImageUrl' in data) || (data.adminReceiptImageUrl is string && data.adminReceiptImageUrl.size() <= 120000))
         && (!('billingMonthLabel' in data) || (data.billingMonthLabel is string && data.billingMonthLabel.size() <= 30))
         && data.status in ['PENDING_VERIFICATION', 'APPROVED', 'REJECTED']
         && (!('adminNote' in data) || (data.adminNote is string && data.adminNote.size() <= 400))
         && (!('reviewedByUid' in data) || (data.reviewedByUid is string && data.reviewedByUid.size() <= 128))
+        && (!('reviewedByEmail' in data) || (data.reviewedByEmail is string && data.reviewedByEmail.size() <= 120))
+        && (!('reviewedAtMs' in data) || (data.reviewedAtMs is int && data.reviewedAtMs >= 0))
         && isValidTimestamp(data.createdAt)
         && isValidTimestamp(data.updatedAt);
     }
@@ -645,8 +664,13 @@ service cloud.firestore {
       allow create: if isValidId(paymentId) && isSignedIn()
         && incoming().ownerUid == request.auth.uid
         && incoming().status == 'PENDING_VERIFICATION'
+        && (!('confirmationCode' in incoming()) || incoming().confirmationCode == '')
+        && (!('adminReceiptImageUrl' in incoming()) || incoming().adminReceiptImageUrl == '')
+        && (!('reviewedByUid' in incoming()) || incoming().reviewedByUid == '')
+        && (!('reviewedByEmail' in incoming()) || incoming().reviewedByEmail == '')
+        && (!('reviewedAtMs' in incoming()) || incoming().reviewedAtMs == 0)
         && incoming().keys().hasAll(['merchantId', 'ownerUid', 'storeName', 'ownerName', 'amountIqd', 'targetCardNumber', 'targetCardHolder', 'transferReference', 'status', 'createdAt', 'updatedAt'])
-        && incoming().keys().hasOnly(['merchantId', 'ownerUid', 'storeName', 'ownerName', 'amountIqd', 'targetCardNumber', 'targetCardHolder', 'senderName', 'senderCardOrPhone', 'transferReference', 'receiptImageUrl', 'billingMonthLabel', 'status', 'adminNote', 'reviewedByUid', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['merchantId', 'ownerUid', 'storeName', 'ownerName', 'amountIqd', 'targetCardNumber', 'targetCardHolder', 'senderName', 'senderCardOrPhone', 'transferReference', 'receiptImageUrl', 'paymentCode', 'confirmationCode', 'adminReceiptImageUrl', 'billingMonthLabel', 'status', 'adminNote', 'reviewedByUid', 'reviewedByEmail', 'reviewedAtMs', 'createdAt', 'updatedAt'])
         && isValidMerchantSubscriptionPayment(incoming());
       allow update: if isValidId(paymentId)
         && hasStaffRole(['SUPER_ADMIN', 'ADMIN', 'MERCHANT_MANAGER', 'FINANCE_MANAGER'])
@@ -655,7 +679,8 @@ service cloud.firestore {
         && incoming().merchantId == existing().merchantId
         && incoming().amountIqd == existing().amountIqd
         && incoming().createdAt == existing().createdAt
-        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'reviewedByUid', 'updatedAt']);
+        && (incoming().status != 'APPROVED' || ('confirmationCode' in incoming() && incoming().confirmationCode is string && incoming().confirmationCode.size() >= 4))
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'confirmationCode', 'adminReceiptImageUrl', 'adminNote', 'reviewedByUid', 'reviewedByEmail', 'reviewedAtMs', 'updatedAt']);
       allow delete: if false;
     }
   }

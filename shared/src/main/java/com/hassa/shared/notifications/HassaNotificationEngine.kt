@@ -541,12 +541,13 @@ class HassaNotificationFeedTracker(
         if (prev != null && prev != store.approvalStatus) {
           merchantStoreApprovals[store.id] = store.approvalStatus
           val st = ApprovalStatus.fromRaw(store.approvalStatus)
+          val extraNote = store.subscriptionNote.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
           appendNotification(
             context = context,
             notification = HassaInAppNotification(
               id = "mer_approval_${store.id}_${store.approvalStatus}",
               title = if (isAr) "حالة اعتماد المتجر (${store.storeName})" else "Store Status (${store.storeName})",
-              body = st.labelAr,
+              body = "${st.labelAr}$extraNote",
               category = NotificationCategory.APPROVAL,
             ),
             postToOs = true,
@@ -556,12 +557,14 @@ class HassaNotificationFeedTracker(
         val prevSub = merchantStoreSubStatuses[store.id]
         if (prevSub != null && prevSub != effSub.name) {
           merchantStoreSubStatuses[store.id] = effSub.name
+          val codePart = store.subscriptionConfirmationCode.takeIf { it.isNotBlank() && effSub == MerchantSubscriptionStatus.ACTIVE }
+            ?.let { if (isAr) " • كود التفعيل: $it" else " • Code: $it" }.orEmpty()
           appendNotification(
             context = context,
             notification = HassaInAppNotification(
               id = "mer_sub_status_${store.id}_${effSub.name}",
               title = if (isAr) "تحديث اشتراك المتجر (${store.storeName})" else "Subscription Update",
-              body = if (isAr) effSub.labelAr else effSub.labelEn,
+              body = (if (isAr) effSub.labelAr else effSub.labelEn) + codePart,
               category = NotificationCategory.FINANCE,
             ),
             postToOs = true,
@@ -579,19 +582,28 @@ class HassaNotificationFeedTracker(
         val prev = merchantSubStatuses[sub.id]
         if (prev != sub.status && (sub.status == "APPROVED" || sub.status == "REJECTED")) {
           merchantSubStatuses[sub.id] = sub.status
+          val codeBadge = sub.confirmationCode.takeIf { it.isNotBlank() }
+            ?.let { if (isAr) " • كود التفعيل: $it" else " • Code: $it" }.orEmpty()
+          val imgNote = if (sub.adminReceiptImageUrl.isNotBlank()) {
+            if (isAr) " (مرفقة صورة التأكيد)" else " (Confirmation receipt attached)"
+          } else ""
           appendNotification(
             context = context,
             notification = HassaInAppNotification(
               id = "mer_sub_pay_${sub.id}_${sub.status}",
               title = if (sub.status == "APPROVED") {
-                if (isAr) "تم تفعيل الاشتراك الشهري (30 يوماً)" else "Monthly Subscription Activated"
+                if (isAr) "تم تأكيد الدفع وتفعيل المتجر (30 يوماً)" else "Monthly Subscription Activated"
               } else {
                 if (isAr) "تعذر توثيق حوالة الاشتراك" else "Subscription Payment Rejected"
               },
               body = if (sub.status == "APPROVED") {
-                if (isAr) "تم تأكيد دفع ${HassaPricingEngine.formatIqd(sub.amountIqd, true)} (${sub.storeName})" else "10,000 IQD confirmed"
+                if (isAr) {
+                  "تم تأكيد ${HassaPricingEngine.formatIqd(sub.amountIqd, true)} (${sub.storeName})$codeBadge$imgNote"
+                } else {
+                  "10,000 IQD confirmed$codeBadge$imgNote"
+                }
               } else {
-                sub.adminNote.ifBlank { if (isAr) "يرجى إعادة التحقق من رقم المرجع وإرسال الوصل" else "Please recheck transfer reference" }
+                sub.adminNote.ifBlank { if (isAr) "يرجى إعادة التحقق من رقم المرجع وصورة الوصل" else "Please recheck transfer reference and receipt" }
               },
               category = NotificationCategory.FINANCE,
             ),
@@ -760,12 +772,16 @@ class HassaNotificationFeedTracker(
     } else {
       subscriptions.filter { it.status == "PENDING_VERIFICATION" }.forEach { sub ->
         if (sub.id.isNotBlank() && adminPendingSubIds.add(sub.id)) {
+          val codePart = sub.paymentCode.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
+          val receiptTag = if (sub.receiptImageUrl.isNotBlank()) {
+            if (isAr) " • صورة الوصل مرفقة" else " • Receipt photo attached"
+          } else ""
           appendNotification(
             context = context,
             notification = HassaInAppNotification(
               id = "adm_sub_${sub.id}",
               title = if (isAr) "حوالة اشتراك تاجر جديدة (10,000 د.ع)" else "New Merchant Subscription Payment",
-              body = "${sub.storeName} • مرجع: ${sub.transferReference}",
+              body = "${sub.storeName}$codePart • مرجع: ${sub.transferReference}$receiptTag",
               category = NotificationCategory.FINANCE,
             ),
             postToOs = true,

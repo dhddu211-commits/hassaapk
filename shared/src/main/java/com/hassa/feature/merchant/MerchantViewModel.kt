@@ -216,8 +216,8 @@ class MerchantViewModel(
         senderCardOrPhone = senderCardOrPhone,
         transferReference = transferReference,
         receiptImageUrl = receiptImageUrl,
-      ).onSuccess {
-        _actionMessage.value = "تم تسجيل المتجر وإرسال حوالة الاشتراك الشهري (10,000 د.ع) للمراجعة والتفعيل"
+      ).onSuccess { createdStoreId ->
+        _actionMessage.value = "تم تسجيل المتجر وإرسال حوالة الاشتراك الشهري (10,000 د.ع) للمراجعة والتفعيل • معرّف المتجر: ${createdStoreId.take(8)}"
       }.onFailure {
         _actionMessage.value = it.unwrapFirestoreMessage("تعذر إتمام تسجيل المتجر والاشتراك")
       }
@@ -245,10 +245,24 @@ class MerchantViewModel(
         receiptImageUrl = receiptImageUrl,
         keepActiveIfValid = stillValid,
       ).onSuccess {
-        _actionMessage.value = "تم إرسال وصل الاشتراك الشهري (10,000 د.ع) للمراجعة والتجديد 30 يوماً"
+        _actionMessage.value = "تم إرسال وصل الاشتراك الشهري (10,000 د.ع) وكود الطلب للمراجعة والتجديد 30 يوماً"
       }.onFailure {
         _actionMessage.value = it.unwrapFirestoreMessage("تعذر إرسال وصل الاشتراك")
       }
+      _isBusy.value = false
+    }
+  }
+
+  fun confirmActivationCode(merchantId: String, enteredCode: String) {
+    viewModelScope.launch {
+      _isBusy.value = true
+      repository.confirmMerchantActivationCode(merchantId, enteredCode)
+        .onSuccess {
+          _actionMessage.value = "تمت مطابقة وتأكيد كود التفعيل بنجاح ✓"
+        }
+        .onFailure {
+          _actionMessage.value = it.unwrapFirestoreMessage("تعذر مطابقة كود التفعيل")
+        }
       _isBusy.value = false
     }
   }

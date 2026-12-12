@@ -81,6 +81,18 @@ object HassaSubscriptionEngine {
     val fmt = SimpleDateFormat("yyyy-MM", Locale.US)
     return fmt.format(Date(nowMs))
   }
+
+  fun generatePaymentCode(): String =
+    "PAY-${(100000..999999).random()}"
+
+  fun generateConfirmationCode(): String =
+    "HSA-${(100000..999999).random()}"
+
+  fun matchesConfirmationCode(store: MerchantStore?, enteredCode: String): Boolean {
+    val expected = store?.subscriptionConfirmationCode?.trim().orEmpty()
+    val candidate = enteredCode.trim()
+    return expected.length >= 4 && expected.equals(candidate, ignoreCase = true)
+  }
 }
 
 data class OrderPricingBreakdown(
@@ -195,6 +207,11 @@ object HassaValidation {
 
   fun validateSubscriptionPaymentInput(transferReference: String): String? = when {
     transferReference.trim().length !in 3..80 -> "أدخل رقم إشعار أو مرجع التحويل على الماستركارد (3 أحرف على الأقل)"
+    else -> null
+  }
+
+  fun validateConfirmationCode(code: String): String? = when {
+    code.trim().length !in 4..40 -> "كود التأكيد يجب أن يكون بين 4 و 40 حرفاً"
     else -> null
   }
 

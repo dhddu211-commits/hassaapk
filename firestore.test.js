@@ -651,6 +651,7 @@ test("Merchant mandatory monthly subscription (10,000 IQD on MasterCard 92277511
       subscriptionExpiresAtMs: 0,
       subscriptionPaidMonths: 0,
       subscriptionLastRef: "MC-778899",
+      subscriptionRequestCode: "PAY-112233",
       createdAt: pastTs(),
       updatedAt: pastTs(),
     })
@@ -667,6 +668,7 @@ test("Merchant mandatory monthly subscription (10,000 IQD on MasterCard 92277511
       targetCardHolder: "ALI HASAN ABD",
       senderName: "أبو كرم",
       transferReference: "MC-778899",
+      paymentCode: "PAY-112233",
       billingMonthLabel: "2026-12",
       status: "PENDING_VERIFICATION",
       createdAt: pastTs(),
@@ -707,7 +709,7 @@ test("Merchant mandatory monthly subscription (10,000 IQD on MasterCard 92277511
     })
   );
 
-  // Merchant CANNOT self-approve payment, self-activate subscription, or flip openNow=true before activation
+  // Merchant CANNOT self-approve payment, forge admin confirmation code/receipt, confirm code before issuance, or flip openNow=true
   await assertFails(
     merchantDb.collection("merchant_subscriptions").doc("pay_1").update({
       status: "APPROVED",
@@ -722,6 +724,24 @@ test("Merchant mandatory monthly subscription (10,000 IQD on MasterCard 92277511
   );
   await assertFails(
     merchantDb.collection("merchants").doc("merch_sub_1").update({
+      subscriptionConfirmationCode: "HSA-999999",
+      updatedAt: pastTs(900),
+    })
+  );
+  await assertFails(
+    merchantDb.collection("merchants").doc("merch_sub_1").update({
+      subscriptionAdminReceiptUrl: "data:image/jpeg;base64,forged",
+      updatedAt: pastTs(900),
+    })
+  );
+  await assertFails(
+    merchantDb.collection("merchants").doc("merch_sub_1").update({
+      subscriptionConfirmedByMerchant: true,
+      updatedAt: pastTs(900),
+    })
+  );
+  await assertFails(
+    merchantDb.collection("merchants").doc("merch_sub_1").update({
       openNow: true,
       updatedAt: pastTs(900),
     })
@@ -730,13 +750,29 @@ test("Merchant mandatory monthly subscription (10,000 IQD on MasterCard 92277511
   // Other customer cannot read merchant_subscriptions
   await assertFails(aliceDb.collection("merchant_subscriptions").doc("pay_1").get());
 
-  // Super Admin verifies transfer and activates store for 30 days
+  // Admin CANNOT approve payment without a valid confirmationCode (>= 4 chars)
+  await assertFails(
+    superAdminDb.collection("merchant_subscriptions").doc("pay_1").update({
+      status: "APPROVED",
+      confirmationCode: "",
+      adminNote: "محاولة بدون رمز",
+      reviewedByUid: SUPER_ADMIN_UID,
+      updatedAt: pastTs(750),
+    })
+  );
+
+  // Super Admin verifies transfer with confirmationCode + admin receipt image and activates store for 30 days
   const thirtyDaysLater = Date.now() + 30 * 24 * 60 * 60 * 1000;
+  const verifiedAt = Date.now();
   await assertSucceeds(
     superAdminDb.collection("merchant_subscriptions").doc("pay_1").update({
       status: "APPROVED",
+      confirmationCode: "HSA-998877",
+      adminReceiptImageUrl: "data:image/jpeg;base64,adminproof",
       adminNote: "تم التحقق من وصل 10,000 د.ع",
       reviewedByUid: SUPER_ADMIN_UID,
+      reviewedByEmail: "owner@hassa.iq",
+      reviewedAtMs: verifiedAt,
       updatedAt: pastTs(700),
     })
   );
@@ -746,13 +782,25 @@ test("Merchant mandatory monthly subscription (10,000 IQD on MasterCard 92277511
       subscriptionStatus: "ACTIVE",
       subscriptionExpiresAtMs: thirtyDaysLater,
       subscriptionPaidMonths: 1,
+      subscriptionLastPaymentId: "pay_1",
+      subscriptionConfirmationCode: "HSA-998877",
+      subscriptionConfirmedByMerchant: false,
+      subscriptionAdminReceiptUrl: "data:image/jpeg;base64,adminproof",
+      subscriptionVerifiedAtMs: verifiedAt,
       updatedAt: pastTs(700),
     })
   );
 
-  // Now merchant CAN open store
+  // Now merchant CAN confirm the admin-issued activation code and open store, but CANNOT tamper with the code itself
+  await assertFails(
+    merchantDb.collection("merchants").doc("merch_sub_1").update({
+      subscriptionConfirmationCode: "HSA-000000",
+      updatedAt: pastTs(600),
+    })
+  );
   await assertSucceeds(
     merchantDb.collection("merchants").doc("merch_sub_1").update({
+      subscriptionConfirmedByMerchant: true,
       openNow: true,
       updatedAt: pastTs(500),
     })

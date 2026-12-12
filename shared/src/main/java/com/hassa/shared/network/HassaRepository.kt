@@ -328,6 +328,7 @@ class HassaRepository(
       val payRef = db.collection("merchant_subscriptions").document()
       val cleanRef = transferReference.trim().take(80)
       val cleanReceipt = receiptImageUrl.trim().take(120_000)
+      val payCode = HassaSubscriptionEngine.generatePaymentCode()
 
       val storeMap = store.copy(
         ownerUid = uid,
@@ -340,7 +341,13 @@ class HassaRepository(
         subscriptionPaidMonths = 0,
         subscriptionLastRef = cleanRef,
         subscriptionLastReceiptUrl = cleanReceipt,
-        subscriptionNote = "تم تقديم وصل الاشتراك الشهري (10,000 د.ع) عبر ماستركارد الرافدين ${HassaSubscriptionConfig.MASTERCARD_NUMBER}",
+        subscriptionLastPaymentId = payRef.id,
+        subscriptionRequestCode = payCode,
+        subscriptionConfirmationCode = "",
+        subscriptionConfirmedByMerchant = false,
+        subscriptionAdminReceiptUrl = "",
+        subscriptionVerifiedAtMs = 0L,
+        subscriptionNote = "تم تقديم وصل الاشتراك الشهري ($payCode) بقيمة 10,000 د.ع للمراجعة والتفعيل",
       ).toCreateMap()
 
       val paymentMap = MerchantSubscriptionPayment(
@@ -355,6 +362,7 @@ class HassaRepository(
         senderCardOrPhone = senderCardOrPhone.trim().take(60),
         transferReference = cleanRef,
         receiptImageUrl = cleanReceipt,
+        paymentCode = payCode,
         billingMonthLabel = HassaSubscriptionEngine.currentBillingMonthLabel(),
         status = "PENDING_VERIFICATION",
       ).toCreateMap()
@@ -411,6 +419,7 @@ class HassaRepository(
       val storeRef = db.collection("merchants").document(merchantId)
       val cleanRef = transferReference.trim().take(80)
       val cleanReceipt = receiptImageUrl.trim().take(120_000)
+      val payCode = HassaSubscriptionEngine.generatePaymentCode()
 
       val paymentMap = MerchantSubscriptionPayment(
         merchantId = merchantId,
@@ -424,14 +433,18 @@ class HassaRepository(
         senderCardOrPhone = senderCardOrPhone.trim().take(60),
         transferReference = cleanRef,
         receiptImageUrl = cleanReceipt,
+        paymentCode = payCode,
         billingMonthLabel = HassaSubscriptionEngine.currentBillingMonthLabel(),
         status = "PENDING_VERIFICATION",
       ).toCreateMap()
 
       val storeUpdates = mutableMapOf<String, Any>(
+        "subscriptionLastPaymentId" to payRef.id,
+        "subscriptionRequestCode" to payCode,
         "subscriptionLastRef" to cleanRef,
         "subscriptionLastReceiptUrl" to cleanReceipt,
-        "subscriptionNote" to "تم إرسال وصل التجديد الشهري (10,000 د.ع) للمراجعة",
+        "subscriptionConfirmedByMerchant" to false,
+        "subscriptionNote" to "تم إرسال وصل التجديد الشهري ($payCode) بقيمة 10,000 د.ع للمراجعة",
         "updatedAt" to FieldValue.serverTimestamp(),
       )
       if (!keepActiveIfValid) {
@@ -457,9 +470,14 @@ class HassaRepository(
     merchantId: String,
     approved: Boolean,
     adminNote: String = "",
+    confirmationCode: String = "",
+    adminReceiptImageUrl: String = "",
+    activateStoreNow: Boolean = true,
+    commissionPercent: Double? = null,
   ): Result<Unit> {
     return try {
       val uid = requireUserId()
+      val reviewerEmail = currentEmail().trim().take(120)
       val storeRef = db.collection("merchants").document(merchantId)
       val payRef = db.collection("merchant_subscriptions").document(paymentId)
       val storeSnap = storeRef.get().await()
@@ -469,13 +487,25 @@ class HassaRepository(
       val now = System.currentTimeMillis()
       val nextExpires = HassaSubscriptionEngine.nextExpiryAfterPayment(existingExpires, now)
 
+      val cleanCode = if (approved) {
+        confirmationCode.trim().take(40).ifBlank { HassaSubscriptionEngine.generateConfirmationCode() }
+      } else {
+        ""
+      }
+      val cleanAdminReceipt = adminReceiptImageUrl.trim().take(120_000)
+      val cleanNote = adminNote.trim().take(400)
+
       val batch = db.batch()
       batch.update(
         payRef,
         mapOf(
           "status" to if (approved) "APPROVED" else "REJECTED",
-          "adminNote" to adminNote.trim().take(400),
+          "confirmationCode" to cleanCode,
+          "adminReceiptImageUrl" to cleanAdminReceipt,
+          "adminNote" to cleanNote,
           "reviewedByUid" to uid,
+          "reviewedByEmail" to reviewerEmail,
+          "reviewedAtMs" to now,
           "updatedAt" to FieldValue.serverTimestamp(),
         ),
       )
@@ -485,19 +515,34 @@ class HassaRepository(
           "subscriptionFeeIqd" to HassaSubscriptionConfig.MONTHLY_FEE_IQD,
           "subscriptionExpiresAtMs" to nextExpires,
           "subscriptionPaidMonths" to (existingMonths + 1),
-          "subscriptionNote" to adminNote.trim().ifBlank { "تم تأكيد اشتراك 10,000 د.ع وتفعيل المتجر لمدة 30 يوماً" },
+          "subscriptionLastPaymentId" to paymentId,
+          "subscriptionConfirmationCode" to cleanCode,
+          "subscriptionConfirmedByMerchant" to false,
+          "subscriptionAdminReceiptUrl" to cleanAdminReceipt,
+          "subscriptionVerifiedAtMs" to now,
+          "subscriptionNote" to cleanNote.ifBlank {
+            "تم تأكيد اشتراك 10,000 د.ع وتفعيل المتجر 30 يوماً • كود التفعيل: $cleanCode"
+          },
           "updatedAt" to FieldValue.serverTimestamp(),
         ).apply {
-          if (existingApproval == ApprovalStatus.PENDING.name) {
+          if (activateStoreNow || existingApproval == ApprovalStatus.PENDING.name) {
             put("approvalStatus", ApprovalStatus.APPROVED.name)
             put("openNow", true)
+          }
+          if (commissionPercent != null) {
+            put("commissionPercent", commissionPercent.coerceIn(0.0, 50.0))
           }
         }
       } else {
         mutableMapOf<String, Any>(
           "subscriptionStatus" to MerchantSubscriptionStatus.REJECTED.name,
           "openNow" to false,
-          "subscriptionNote" to adminNote.trim().ifBlank { "لم يتم التحقق من حوالة الماستركارد (10,000 د.ع)" },
+          "subscriptionLastPaymentId" to paymentId,
+          "subscriptionConfirmationCode" to "",
+          "subscriptionConfirmedByMerchant" to false,
+          "subscriptionAdminReceiptUrl" to cleanAdminReceipt,
+          "subscriptionVerifiedAtMs" to now,
+          "subscriptionNote" to cleanNote.ifBlank { "لم يتم التحقق من حوالة الماستركارد (10,000 د.ع)" },
           "updatedAt" to FieldValue.serverTimestamp(),
         )
       }
@@ -510,13 +555,55 @@ class HassaRepository(
         action = "REVIEW_MERCHANT_SUBSCRIPTION",
         targetCollection = "merchant_subscriptions",
         targetId = paymentId,
-        afterSummary = if (approved) "تفعيل اشتراك شهري 10,000 د.ع لمتجر $merchantId" else "رفض حوالة اشتراك $merchantId",
+        afterSummary = if (approved) {
+          "تفعيل اشتراك شهري 10,000 د.ع لمتجر $merchantId • كود التفعيل: $cleanCode"
+        } else {
+          "رفض حوالة اشتراك $merchantId: ${cleanNote.ifBlank { "بدون سبب" }}"
+        },
       )
       Result.success(Unit)
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
       handleFirestoreError(e, OperationType.UPDATE, "merchant_subscriptions/$paymentId")
+      Result.failure(e)
+    }
+  }
+
+  suspend fun confirmMerchantActivationCode(
+    merchantId: String,
+    enteredCode: String,
+  ): Result<Unit> {
+    return try {
+      val uid = requireUserId()
+      require(HassaValidation.isValidId(merchantId)) { "معرّف المتجر غير صالح" }
+      val codeErr = HassaValidation.validateConfirmationCode(enteredCode)
+      if (codeErr != null) return Result.failure(IllegalArgumentException(codeErr))
+
+      val storeRef = db.collection("merchants").document(merchantId)
+      val snap = storeRef.get().await()
+      val ownerUid = snap.getString("ownerUid").orEmpty()
+      if (ownerUid != uid) {
+        return Result.failure(IllegalStateException("لا تملك صلاحية تأكيد هذا المتجر"))
+      }
+      val expectedCode = snap.getString("subscriptionConfirmationCode").orEmpty().trim()
+      if (expectedCode.isBlank()) {
+        return Result.failure(IllegalStateException("لم يصدر كود تفعيل من الإدارة بعد"))
+      }
+      if (!expectedCode.equals(enteredCode.trim(), ignoreCase = true)) {
+        return Result.failure(IllegalArgumentException("كود التفعيل المدخل غير مطابق لكود الإدارة"))
+      }
+      storeRef.update(
+        mapOf(
+          "subscriptionConfirmedByMerchant" to true,
+          "updatedAt" to FieldValue.serverTimestamp(),
+        ),
+      ).await()
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, "merchants/$merchantId")
       Result.failure(e)
     }
   }
@@ -554,18 +641,36 @@ class HassaRepository(
     }
   }
 
-  suspend fun updateMerchantApproval(merchantId: String, status: ApprovalStatus, commissionPercent: Double? = null): Result<Unit> {
+  suspend fun updateMerchantApproval(
+    merchantId: String,
+    status: ApprovalStatus,
+    commissionPercent: Double? = null,
+    reasonNote: String = "",
+  ): Result<Unit> {
     return try {
       val uid = requireUserId()
       val updateMap = mutableMapOf<String, Any>(
         "approvalStatus" to status.name,
         "updatedAt" to FieldValue.serverTimestamp(),
       )
+      if (status == ApprovalStatus.SUSPENDED || status == ApprovalStatus.REJECTED) {
+        updateMap["openNow"] = false
+      }
       if (commissionPercent != null) {
-        updateMap["commissionPercent"] = commissionPercent
+        updateMap["commissionPercent"] = commissionPercent.coerceIn(0.0, 50.0)
+      }
+      if (reasonNote.isNotBlank()) {
+        updateMap["subscriptionNote"] = reasonNote.trim().take(400)
       }
       db.collection("merchants").document(merchantId).update(updateMap).await()
-      writeAuditLog(uid, "ADMIN", "UPDATE_MERCHANT_STATUS", "merchants", merchantId, afterSummary = status.labelAr)
+      writeAuditLog(
+        actorUid = uid,
+        actorRole = "ADMIN",
+        action = "UPDATE_MERCHANT_STATUS",
+        targetCollection = "merchants",
+        targetId = merchantId,
+        afterSummary = "${status.labelAr}${if (reasonNote.isNotBlank()) " • ${reasonNote.trim()}" else ""}",
+      )
       Result.success(Unit)
     } catch (e: CancellationException) {
       throw e

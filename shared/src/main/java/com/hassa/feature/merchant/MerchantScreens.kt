@@ -11,6 +11,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -113,19 +114,25 @@ import com.hassa.shared.designsystem.BadgeTone
 import com.hassa.shared.designsystem.HassaAdaptiveScaffold
 import com.hassa.shared.designsystem.HassaAnimatedEntrance
 import com.hassa.shared.designsystem.HassaCard
+import com.hassa.shared.designsystem.HassaCopyableCodeRow
 import com.hassa.shared.designsystem.HassaDestructiveButton
 import com.hassa.shared.designsystem.HassaEmptyState
 import com.hassa.shared.designsystem.HassaErrorState
 import com.hassa.shared.designsystem.HassaMaintenanceBanner
+import com.hassa.shared.designsystem.HassaMerchantCodeConfirmSection
 import com.hassa.shared.designsystem.HassaNavItem
 import com.hassa.shared.designsystem.HassaPalette
 import com.hassa.shared.designsystem.HassaPrimaryButton
+import com.hassa.shared.designsystem.HassaReceiptPreviewTile
 import com.hassa.shared.designsystem.HassaSecondaryButton
 import com.hassa.shared.designsystem.HassaSkeletonList
 import com.hassa.shared.designsystem.HassaSpacing
 import com.hassa.shared.designsystem.HassaStatCard
 import com.hassa.shared.designsystem.HassaStatusBadge
 import com.hassa.shared.designsystem.HassaTextField
+import com.hassa.shared.designsystem.HassaVerificationStepsCard
+import com.hassa.shared.designsystem.HassaZoomableImageDialog
+import com.hassa.shared.designsystem.HassaZoomedImageSpec
 import com.hassa.shared.designsystem.LocalHassaColors
 import com.hassa.shared.models.HassaOrder
 import com.hassa.shared.models.MerchantOffer
@@ -193,6 +200,7 @@ fun MerchantAppRoot(
   var deletingProduct by remember { mutableStateOf<ProductItem?>(null) }
   var showAddOfferDialog by remember { mutableStateOf(false) }
   var renewingStore by remember { mutableStateOf<MerchantStore?>(null) }
+  var zoomedImageSpec by remember { mutableStateOf<HassaZoomedImageSpec?>(null) }
   val snackbarHostState = remember { SnackbarHostState() }
 
   LaunchedEffect(storesState, ordersState, settlementsState, subscriptionsState) {
@@ -297,6 +305,7 @@ fun MerchantAppRoot(
                       isBusy = isBusy,
                       isAr = isAr,
                       onRegisterWithSubscription = vm::registerStoreWithSubscription,
+                      onPreviewImage = { zoomedImageSpec = it },
                       onSignOut = onSignOut,
                     )
                   } else {
@@ -308,6 +317,8 @@ fun MerchantAppRoot(
                       onToggleOpen = { vm.toggleStoreOpen(store.id, it) },
                       onUpdateLogo = { logo -> vm.updateStoreLogo(store.id, logo) },
                       onRenewSubscription = { renewingStore = store },
+                      onConfirmActivationCode = { code -> vm.confirmActivationCode(store.id, code) },
+                      onPreviewImage = { zoomedImageSpec = it },
                       onUpdateOrder = vm::updateOrderLifecycle,
                       onRetry = vm::retry,
                     )
@@ -386,10 +397,13 @@ fun MerchantAppRoot(
             ordersState = ordersState,
             settlementsState = settlementsState,
             subscriptionsState = subscriptionsState,
+            isBusy = isBusy,
             themeMode = themeMode,
             language = language,
             onGoRegister = { navigateToTab("orders") },
             onRenewSubscription = { activeStore?.let { renewingStore = it } },
+            onConfirmActivationCode = { code -> activeStore?.id?.let { id -> vm.confirmActivationCode(id, code) } },
+            onPreviewImage = { zoomedImageSpec = it },
             onSubmitTicket = vm::submitSupportTicket,
             onCycleThemeMode = onCycleThemeMode,
             onToggleLanguage = onToggleLanguage,
@@ -477,6 +491,7 @@ fun MerchantAppRoot(
       store = targetStore,
       isAr = isAr,
       isBusy = isBusy,
+      onPreviewImage = { zoomedImageSpec = it },
       onDismiss = { renewingStore = null },
       onSubmitPayment = { senderName, senderCardOrPhone, transferReference, receiptImageUrl ->
         vm.submitMonthlySubscription(
@@ -488,6 +503,14 @@ fun MerchantAppRoot(
         )
         renewingStore = null
       },
+    )
+  }
+
+  zoomedImageSpec?.let { spec ->
+    HassaZoomableImageDialog(
+      spec = spec,
+      isAr = isAr,
+      onDismiss = { zoomedImageSpec = null },
     )
   }
 
@@ -624,6 +647,7 @@ private fun MerchantOnboardingScreen(
   isBusy: Boolean,
   isAr: Boolean,
   onRegisterWithSubscription: (String, String, String, HassaCategory, NinevehZone, String, String, String, String, String, String, String, String) -> Unit,
+  onPreviewImage: (HassaZoomedImageSpec) -> Unit,
   onSignOut: () -> Unit,
 ) {
   val context = LocalContext.current
@@ -807,14 +831,22 @@ private fun MerchantOnboardingScreen(
             Text(if (isAr) "جارٍ ضغط صورة الإيصال..." else "Compressing receipt...", style = MaterialTheme.typography.bodySmall)
           }
         } else if (receiptImageDataUri.isNotBlank()) {
-          HassaAsyncOrDataImage(
+          HassaReceiptPreviewTile(
             imageSource = receiptImageDataUri,
-            contentDescription = if (isAr) "صورة إيصال التحويل" else "Payment receipt",
-            fallbackIcon = Icons.Default.ReceiptLong,
-            modifier = Modifier
-              .fillMaxWidth()
-              .height(140.dp)
-              .clip(RoundedCornerShape(12.dp)),
+            title = if (isAr) "صورة إيصال التحويل المرفقة" else "Attached Transfer Receipt",
+            isAr = isAr,
+            onClick = {
+              onPreviewImage(
+                HassaZoomedImageSpec(
+                  imageSource = receiptImageDataUri,
+                  title = if (isAr) "معاينة وصل التحويل" else "Transfer Receipt Preview",
+                  subtitle = storeName.ifBlank { if (isAr) "تسجيل متجر جديد" else "New Store" },
+                  copyableCodes = listOfNotNull(
+                    transferReference.trim().takeIf { it.isNotBlank() }?.let { (if (isAr) "مرجع التحويل" else "Ref") to it },
+                  ),
+                ),
+              )
+            },
           )
           Spacer(Modifier.height(6.dp))
         }
@@ -906,6 +938,8 @@ private fun MerchantOrdersTab(
   onToggleOpen: (Boolean) -> Unit,
   onUpdateLogo: (String) -> Unit,
   onRenewSubscription: () -> Unit,
+  onConfirmActivationCode: (String) -> Unit,
+  onPreviewImage: (HassaZoomedImageSpec) -> Unit,
   onUpdateOrder: (String, OrderStatus, Boolean) -> Unit,
   onRetry: () -> Unit,
 ) {
@@ -955,7 +989,20 @@ private fun MerchantOrdersTab(
               fallbackIcon = Icons.Default.Storefront,
               modifier = Modifier
                 .size(64.dp)
-                .clip(RoundedCornerShape(14.dp)),
+                .clip(RoundedCornerShape(14.dp))
+                .let { mod ->
+                  if (store.logoUrl.isNotBlank()) {
+                    mod.clickable {
+                      onPreviewImage(
+                        HassaZoomedImageSpec(
+                          imageSource = store.logoUrl,
+                          title = store.storeName,
+                          subtitle = if (isAr) "شعار المتجر الرسمي" else "Store Logo",
+                        ),
+                      )
+                    }
+                  } else mod
+                },
               placeholderBg = HassaPalette.PrimaryYellow.copy(alpha = 0.2f),
             )
             Spacer(Modifier.width(HassaSpacing.md))
@@ -979,6 +1026,14 @@ private fun MerchantOrdersTab(
                       else -> BadgeTone.ERROR
                     },
                   )
+                }
+                if (store.subscriptionConfirmedByMerchant) {
+                  item {
+                    HassaStatusBadge(
+                      text = if (isAr) "موثّق بالكود ✓" else "Code Verified ✓",
+                      tone = BadgeTone.SUCCESS,
+                    )
+                  }
                 }
               }
             }
@@ -1098,6 +1153,109 @@ private fun MerchantOrdersTab(
             modifier = Modifier.fillMaxWidth(),
             testTag = "renew_subscription_button",
           )
+        }
+      }
+    }
+
+    val hasVerificationDetails = store.subscriptionRequestCode.isNotBlank() ||
+      store.subscriptionLastRef.isNotBlank() ||
+      store.subscriptionConfirmationCode.isNotBlank() ||
+      store.subscriptionLastReceiptUrl.isNotBlank() ||
+      store.subscriptionAdminReceiptUrl.isNotBlank() ||
+      store.subscriptionNote.isNotBlank()
+
+    if (hasVerificationDetails) {
+      item {
+        HassaCard {
+          Text(
+            text = if (isAr) "رموز التأكيد وصور الوثائق" else "Verification Codes & Receipts",
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+          )
+          Spacer(Modifier.height(8.dp))
+          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (store.subscriptionRequestCode.isNotBlank()) {
+              HassaCopyableCodeRow(
+                label = if (isAr) "كود طلب الدفع" else "Payment Code",
+                code = store.subscriptionRequestCode,
+                isAr = isAr,
+                testTag = "merchant_order_payment_code",
+              )
+            }
+            if (store.subscriptionLastRef.isNotBlank()) {
+              HassaCopyableCodeRow(
+                label = if (isAr) "مرجع الحوالة المرسل" else "Transfer Reference",
+                code = store.subscriptionLastRef,
+                isAr = isAr,
+                testTag = "merchant_order_transfer_ref",
+              )
+            }
+            if (store.subscriptionConfirmationCode.isNotBlank()) {
+              HassaMerchantCodeConfirmSection(
+                store = store,
+                isBusy = isBusy,
+                isAr = isAr,
+                onConfirmCode = onConfirmActivationCode,
+              )
+            }
+            val codePairs = listOfNotNull(
+              store.subscriptionRequestCode.takeIf { it.isNotBlank() }?.let { (if (isAr) "كود الطلب" else "Payment Code") to it },
+              store.subscriptionConfirmationCode.takeIf { it.isNotBlank() }?.let { (if (isAr) "كود التفعيل" else "Activation Code") to it },
+              store.subscriptionLastRef.takeIf { it.isNotBlank() }?.let { (if (isAr) "مرجع التحويل" else "Ref") to it },
+            )
+            if (store.subscriptionLastReceiptUrl.isNotBlank()) {
+              HassaReceiptPreviewTile(
+                imageSource = store.subscriptionLastReceiptUrl,
+                title = if (isAr) "صورة وصل التاجر المرسلة" else "Merchant Receipt Screenshot",
+                isAr = isAr,
+                testTag = "merchant_last_receipt_preview",
+                onClick = {
+                  onPreviewImage(
+                    HassaZoomedImageSpec(
+                      imageSource = store.subscriptionLastReceiptUrl,
+                      title = if (isAr) "وصل التاجر — ${store.storeName}" else "Merchant Receipt",
+                      subtitle = store.subscriptionLastRef,
+                      copyableCodes = codePairs,
+                    ),
+                  )
+                },
+              )
+            }
+            if (store.subscriptionAdminReceiptUrl.isNotBlank()) {
+              HassaReceiptPreviewTile(
+                imageSource = store.subscriptionAdminReceiptUrl,
+                title = if (isAr) "صورة تأكيد الإدارة" else "Admin Confirmation Image",
+                isAr = isAr,
+                testTag = "merchant_admin_receipt_preview",
+                onClick = {
+                  onPreviewImage(
+                    HassaZoomedImageSpec(
+                      imageSource = store.subscriptionAdminReceiptUrl,
+                      title = if (isAr) "تأكيد الإدارة — ${store.storeName}" else "Admin Confirmation",
+                      subtitle = store.subscriptionConfirmationCode,
+                      copyableCodes = codePairs,
+                    ),
+                  )
+                },
+              )
+            }
+            if (store.subscriptionVerifiedAtMs > 0L) {
+              val verifiedAt = remember(store.subscriptionVerifiedAtMs) {
+                SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(store.subscriptionVerifiedAtMs))
+              }
+              Text(
+                text = if (isAr) "آخر مراجعة من الإدارة: $verifiedAt" else "Last reviewed: $verifiedAt",
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.textSecondary,
+              )
+            }
+            if (store.subscriptionNote.isNotBlank()) {
+              Text(
+                text = store.subscriptionNote,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (subStatus == MerchantSubscriptionStatus.REJECTED) colors.error else colors.textSecondary,
+              )
+            }
+          }
         }
       }
     }
@@ -1352,10 +1510,13 @@ private fun MerchantFinanceAndSettingsTab(
   ordersState: UiState<List<HassaOrder>>,
   settlementsState: UiState<List<SettlementRecord>>,
   subscriptionsState: UiState<List<MerchantSubscriptionPayment>>,
+  isBusy: Boolean,
   themeMode: ThemeModePreference,
   language: AppLanguage,
   onGoRegister: () -> Unit,
   onRenewSubscription: () -> Unit,
+  onConfirmActivationCode: (String) -> Unit,
+  onPreviewImage: (HassaZoomedImageSpec) -> Unit,
   onSubmitTicket: (String, String) -> Unit,
   onCycleThemeMode: () -> Unit,
   onToggleLanguage: () -> Unit,
@@ -1388,6 +1549,9 @@ private fun MerchantFinanceAndSettingsTab(
       val effStatus = HassaSubscriptionEngine.effectiveStatus(store)
       val isActive = HassaSubscriptionEngine.isSubscriptionActive(store)
       val daysLeft = HassaSubscriptionEngine.daysRemaining(store)
+      item {
+        HassaVerificationStepsCard(store = store, isAr = isAr)
+      }
       item {
         HassaCard {
           Row(
@@ -1436,7 +1600,73 @@ private fun MerchantFinanceAndSettingsTab(
           }
           if (store.subscriptionNote.isNotBlank()) {
             Spacer(Modifier.height(4.dp))
-            Text(store.subscriptionNote, style = MaterialTheme.typography.labelSmall, color = colors.error)
+            Text(
+              store.subscriptionNote,
+              style = MaterialTheme.typography.labelSmall,
+              color = if (effStatus == MerchantSubscriptionStatus.REJECTED) colors.error else colors.textSecondary,
+            )
+          }
+          Spacer(Modifier.height(HassaSpacing.sm))
+          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (store.subscriptionRequestCode.isNotBlank()) {
+              HassaCopyableCodeRow(
+                label = if (isAr) "كود طلب الدفع" else "Payment Code",
+                code = store.subscriptionRequestCode,
+                isAr = isAr,
+              )
+            }
+            if (store.subscriptionLastRef.isNotBlank()) {
+              HassaCopyableCodeRow(
+                label = if (isAr) "مرجع الحوالة" else "Transfer Reference",
+                code = store.subscriptionLastRef,
+                isAr = isAr,
+              )
+            }
+            HassaMerchantCodeConfirmSection(
+              store = store,
+              isBusy = isBusy,
+              isAr = isAr,
+              onConfirmCode = onConfirmActivationCode,
+            )
+            val financeCodes = listOfNotNull(
+              store.subscriptionRequestCode.takeIf { it.isNotBlank() }?.let { (if (isAr) "كود الطلب" else "Payment Code") to it },
+              store.subscriptionConfirmationCode.takeIf { it.isNotBlank() }?.let { (if (isAr) "كود التفعيل" else "Activation Code") to it },
+              store.subscriptionLastRef.takeIf { it.isNotBlank() }?.let { (if (isAr) "مرجع التحويل" else "Ref") to it },
+            )
+            if (store.subscriptionLastReceiptUrl.isNotBlank()) {
+              HassaReceiptPreviewTile(
+                imageSource = store.subscriptionLastReceiptUrl,
+                title = if (isAr) "صورة وصل التاجر" else "Merchant Receipt",
+                isAr = isAr,
+                onClick = {
+                  onPreviewImage(
+                    HassaZoomedImageSpec(
+                      imageSource = store.subscriptionLastReceiptUrl,
+                      title = if (isAr) "وصل التاجر — ${store.storeName}" else "Merchant Receipt",
+                      subtitle = store.subscriptionLastRef,
+                      copyableCodes = financeCodes,
+                    ),
+                  )
+                },
+              )
+            }
+            if (store.subscriptionAdminReceiptUrl.isNotBlank()) {
+              HassaReceiptPreviewTile(
+                imageSource = store.subscriptionAdminReceiptUrl,
+                title = if (isAr) "صورة تأكيد الإدارة" else "Admin Confirmation Image",
+                isAr = isAr,
+                onClick = {
+                  onPreviewImage(
+                    HassaZoomedImageSpec(
+                      imageSource = store.subscriptionAdminReceiptUrl,
+                      title = if (isAr) "تأكيد الإدارة — ${store.storeName}" else "Admin Confirmation",
+                      subtitle = store.subscriptionConfirmationCode,
+                      copyableCodes = financeCodes,
+                    ),
+                  )
+                },
+              )
+            }
           }
           Spacer(Modifier.height(HassaSpacing.sm))
           MasterCardPaymentCard(isAr = isAr)
@@ -1463,36 +1693,117 @@ private fun MerchantFinanceAndSettingsTab(
             )
           }
           itemsIndexed(subscriptionsState.data, key = { idx, sub -> sub.id.ifBlank { "msub_$idx" } }) { _, sub ->
+            val subCodes = listOfNotNull(
+              sub.paymentCode.takeIf { it.isNotBlank() }?.let { (if (isAr) "كود الدفعة" else "Pay Code") to it },
+              sub.confirmationCode.takeIf { it.isNotBlank() }?.let { (if (isAr) "كود التفعيل" else "Confirm Code") to it },
+              sub.transferReference.takeIf { it.isNotBlank() }?.let { (if (isAr) "المرجع" else "Ref") to it },
+            )
             HassaCard {
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-              ) {
-                Text(
-                  text = "${HassaPricingEngine.formatIqd(sub.amountIqd, isAr)} • ${sub.billingMonthLabel.ifBlank { "شهري" }}",
-                  style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+              Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Text(
+                    text = "${HassaPricingEngine.formatIqd(sub.amountIqd, isAr)} • ${sub.billingMonthLabel.ifBlank { "شهري" }}",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                  )
+                  HassaStatusBadge(
+                    text = when (sub.status) {
+                      "APPROVED" -> if (isAr) "مؤكد ومفعّل" else "Confirmed"
+                      "REJECTED" -> if (isAr) "مرفوض" else "Rejected"
+                      else -> if (isAr) "قيد المراجعة" else "Pending"
+                    },
+                    tone = when (sub.status) {
+                      "APPROVED" -> BadgeTone.SUCCESS
+                      "REJECTED" -> BadgeTone.ERROR
+                      else -> BadgeTone.INFO
+                    },
+                  )
+                }
+                if (sub.paymentCode.isNotBlank()) {
+                  HassaCopyableCodeRow(
+                    label = if (isAr) "كود طلب الدفعة" else "Payment Code",
+                    code = sub.paymentCode,
+                    isAr = isAr,
+                  )
+                }
+                HassaCopyableCodeRow(
+                  label = if (isAr) "مرجع الحوالة → ${sub.targetCardNumber}" else "Ref → ${sub.targetCardNumber}",
+                  code = sub.transferReference,
+                  isAr = isAr,
                 )
-                HassaStatusBadge(
-                  text = when (sub.status) {
-                    "APPROVED" -> if (isAr) "مؤكد ومفعّل" else "Confirmed"
-                    "REJECTED" -> if (isAr) "مرفوض" else "Rejected"
-                    else -> if (isAr) "قيد المراجعة" else "Pending"
-                  },
-                  tone = when (sub.status) {
-                    "APPROVED" -> BadgeTone.SUCCESS
-                    "REJECTED" -> BadgeTone.ERROR
-                    else -> BadgeTone.INFO
-                  },
-                )
-              }
-              Text(
-                text = if (isAr) "مرجع الحوالة: ${sub.transferReference} • إلى ${sub.targetCardNumber}" else "Ref: ${sub.transferReference}",
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.textSecondary,
-              )
-              if (sub.adminNote.isNotBlank()) {
-                Text(sub.adminNote, style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
+                if (sub.confirmationCode.isNotBlank()) {
+                  HassaCopyableCodeRow(
+                    label = if (isAr) "كود التفعيل من الإدارة" else "Admin Confirmation Code",
+                    code = sub.confirmationCode,
+                    highlighted = true,
+                    isAr = isAr,
+                  )
+                }
+                if (sub.receiptImageUrl.isNotBlank()) {
+                  HassaReceiptPreviewTile(
+                    imageSource = sub.receiptImageUrl,
+                    title = if (isAr) "وصل التاجر" else "Merchant Receipt",
+                    isAr = isAr,
+                    onClick = {
+                      onPreviewImage(
+                        HassaZoomedImageSpec(
+                          imageSource = sub.receiptImageUrl,
+                          title = if (isAr) "وصل الدفعة — ${sub.billingMonthLabel}" else "Payment Receipt",
+                          subtitle = sub.transferReference,
+                          copyableCodes = subCodes,
+                        ),
+                      )
+                    },
+                  )
+                }
+                if (sub.adminReceiptImageUrl.isNotBlank()) {
+                  HassaReceiptPreviewTile(
+                    imageSource = sub.adminReceiptImageUrl,
+                    title = if (isAr) "صورة تأكيد الإدارة" else "Admin Confirmation Receipt",
+                    isAr = isAr,
+                    onClick = {
+                      onPreviewImage(
+                        HassaZoomedImageSpec(
+                          imageSource = sub.adminReceiptImageUrl,
+                          title = if (isAr) "صورة تأكيد الإدارة — ${sub.billingMonthLabel}" else "Admin Confirmation",
+                          subtitle = sub.confirmationCode,
+                          copyableCodes = subCodes,
+                        ),
+                      )
+                    },
+                  )
+                }
+                if (sub.reviewedByEmail.isNotBlank() || sub.reviewedAtMs > 0L) {
+                  val revTime = if (sub.reviewedAtMs > 0L) {
+                    SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(sub.reviewedAtMs))
+                  } else ""
+                  Text(
+                    text = listOfNotNull(
+                      sub.reviewedByEmail.takeIf { it.isNotBlank() }?.let { if (isAr) "المراجع: $it" else "Reviewed by: $it" },
+                      revTime.takeIf { it.isNotBlank() },
+                    ).joinToString(" • "),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.textSecondary,
+                  )
+                }
+                if (sub.adminNote.isNotBlank()) {
+                  Text(
+                    text = if (isAr) "ملاحظة الإدارة: ${sub.adminNote}" else "Admin note: ${sub.adminNote}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (sub.status == "REJECTED") colors.error else colors.textSecondary,
+                  )
+                }
+                if (sub.status == "REJECTED") {
+                  HassaSecondaryButton(
+                    text = if (isAr) "إعادة إرسال حوالة ووصولات جديدة" else "Resubmit Transfer & Receipt",
+                    icon = Icons.Default.Refresh,
+                    onClick = onRenewSubscription,
+                    modifier = Modifier.fillMaxWidth(),
+                  )
+                }
               }
             }
           }
@@ -1558,6 +1869,7 @@ private fun MerchantSubscriptionPaymentDialog(
   store: MerchantStore,
   isAr: Boolean,
   isBusy: Boolean,
+  onPreviewImage: (HassaZoomedImageSpec) -> Unit,
   onDismiss: () -> Unit,
   onSubmitPayment: (String, String, String, String) -> Unit,
 ) {
@@ -1616,14 +1928,22 @@ private fun MerchantSubscriptionPaymentDialog(
             Text(if (isAr) "جارٍ ضغط الوصل..." else "Compressing receipt...", style = MaterialTheme.typography.bodySmall)
           }
         } else if (receiptDataUri.isNotBlank()) {
-          HassaAsyncOrDataImage(
+          HassaReceiptPreviewTile(
             imageSource = receiptDataUri,
-            contentDescription = if (isAr) "صورة إيصال الاشتراك" else "Subscription receipt",
-            fallbackIcon = Icons.Default.ReceiptLong,
-            modifier = Modifier
-              .fillMaxWidth()
-              .height(130.dp)
-              .clip(RoundedCornerShape(12.dp)),
+            title = if (isAr) "صورة إيصال الاشتراك" else "Subscription Receipt",
+            isAr = isAr,
+            onClick = {
+              onPreviewImage(
+                HassaZoomedImageSpec(
+                  imageSource = receiptDataUri,
+                  title = if (isAr) "معاينة وصل الاشتراك — ${store.storeName}" else "Receipt Preview",
+                  subtitle = transferReference.ifBlank { store.storeName },
+                  copyableCodes = listOfNotNull(
+                    transferReference.trim().takeIf { it.isNotBlank() }?.let { (if (isAr) "المرجع" else "Ref") to it },
+                  ),
+                ),
+              )
+            },
           )
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

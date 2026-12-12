@@ -357,4 +357,27 @@ class HassaNavigationVerificationTest {
       merchantTracker.notifications.value.any { it.id == "mer_sub_due_m_sub_test_UNPAID" },
     )
   }
+
+  @Test
+  fun twoWaySubscriptionVerificationAndZoomableReceiptsAreWiredAcrossMerchantAndAdmin() {
+    val merchantText = readFeatureFile("shared/src/main/java/com/hassa/feature/merchant/MerchantScreens.kt")
+    assertTrue(merchantText.contains("HassaZoomableImageDialog"))
+    assertTrue(merchantText.contains("HassaVerificationStepsCard"))
+    assertTrue(merchantText.contains("HassaMerchantCodeConfirmSection"))
+    assertTrue(merchantText.contains("confirmActivationCode"))
+    assertTrue(merchantText.contains("subscriptionConfirmationCode"))
+    assertTrue(merchantText.contains("adminReceiptImageUrl"))
+
+    val adminText = readFeatureFile("shared/src/main/java/com/hassa/feature/admin/AdminScreens.kt")
+    assertTrue(adminText.contains("HassaZoomableImageDialog"))
+    assertTrue(adminText.contains("ConfirmMerchantSubscriptionDialog"))
+    assertTrue(adminText.contains("SuspendMerchantDialog"))
+    assertTrue(adminText.contains("subscriptionConfirmationCode"))
+    assertTrue(adminText.contains("adminReceiptImageUrl"))
+    assertTrue(adminText.contains("subscriptionConfirmedByMerchant"))
+
+    val componentsText = readFeatureFile("shared/src/main/java/com/hassa/shared/designsystem/HassaVerificationComponents.kt")
+    assertTrue(componentsText.contains("verify_activation_code_button"))
+    assertTrue(componentsText.contains("close_zoom_image_button"))
+  }
 }
