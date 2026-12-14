@@ -608,6 +608,111 @@ class HassaRepository(
     }
   }
 
+  suspend fun deleteMerchantSubscriptionPayment(
+    paymentId: String,
+    storeName: String = "",
+    status: String = "",
+  ): Result<Unit> {
+    return try {
+      val uid = requireUserId()
+      require(HassaValidation.isValidId(paymentId)) { "معرّف حالة الاشتراك غير صالح" }
+      val ref = db.collection("merchant_subscriptions").document(paymentId)
+      val snap = ref.get().await()
+      if (!snap.exists()) {
+        return Result.success(Unit)
+      }
+      val currentStatus = snap.getString("status").orEmpty()
+      if (currentStatus != "APPROVED" && currentStatus != "REJECTED") {
+        return Result.failure(IllegalStateException("يمكن حذف الحالات المؤكدة أو المرفوضة فقط بعد المراجعة"))
+      }
+      ref.delete().await()
+      writeAuditLog(
+        actorUid = uid,
+        actorRole = "ADMIN",
+        action = "DELETE_MERCHANT_SUBSCRIPTION",
+        targetCollection = "merchant_subscriptions",
+        targetId = paymentId,
+        beforeSummary = "${storeName.ifBlank { snap.getString("storeName").orEmpty() }} ($currentStatus)",
+        afterSummary = "تم حذف الحالة لتفادي التراكم",
+      )
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.DELETE, "merchant_subscriptions/$paymentId")
+      Result.failure(e)
+    }
+  }
+
+  suspend fun clearReviewedMerchantSubscriptions(
+    payments: List<MerchantSubscriptionPayment>,
+  ): Result<Int> {
+    return try {
+      val uid = requireUserId()
+      val reviewed = payments.filter {
+        HassaValidation.isValidId(it.id) && (it.status == "APPROVED" || it.status == "REJECTED")
+      }
+      if (reviewed.isEmpty()) {
+        return Result.success(0)
+      }
+      reviewed.chunked(400).forEach { chunk ->
+        val batch = db.batch()
+        chunk.forEach { item ->
+          batch.delete(db.collection("merchant_subscriptions").document(item.id))
+        }
+        batch.commit().await()
+      }
+      writeAuditLog(
+        actorUid = uid,
+        actorRole = "ADMIN",
+        action = "CLEAR_REVIEWED_SUBSCRIPTIONS",
+        targetCollection = "merchant_subscriptions",
+        targetId = "batch_${reviewed.size}",
+        afterSummary = "تم حذف ${reviewed.size} حالة مؤكدة/مرفوضة من السجل",
+      )
+      Result.success(reviewed.size)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.DELETE, "merchant_subscriptions")
+      Result.failure(e)
+    }
+  }
+
+  suspend fun deleteMerchantStoreCase(
+    merchantId: String,
+    storeName: String = "",
+  ): Result<Unit> {
+    return try {
+      val uid = requireUserId()
+      require(HassaValidation.isValidId(merchantId)) { "معرّف المتجر غير صالح" }
+      val ref = db.collection("merchants").document(merchantId)
+      val snap = ref.get().await()
+      if (!snap.exists()) {
+        return Result.success(Unit)
+      }
+      val resolvedName = storeName.ifBlank { snap.getString("storeName").orEmpty() }
+      val prevStatus = snap.getString("approvalStatus").orEmpty()
+      val prevSub = snap.getString("subscriptionStatus").orEmpty()
+      ref.delete().await()
+      writeAuditLog(
+        actorUid = uid,
+        actorRole = "ADMIN",
+        action = "DELETE_MERCHANT_STORE",
+        targetCollection = "merchants",
+        targetId = merchantId,
+        beforeSummary = "$resolvedName • $prevStatus / $prevSub",
+        afterSummary = "تم حذف سجل المتجر من لوحة الإدارة",
+      )
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.DELETE, "merchants/$merchantId")
+      Result.failure(e)
+    }
+  }
+
   suspend fun updateMerchantLogo(merchantId: String, logoUrl: String): Result<Unit> {
     return try {
       requireUserId()
@@ -864,12 +969,9 @@ class HassaRepository(
       val uid = requireUserId()
       require(items.isNotEmpty()) { "السلة فارغة" }
       require(deliveryAddress.isNotBlank()) { "يرجى تحديد عنوان التوصيل" }
-      val manualPayErr = HassaValidation.validateOrderManualPayment(
-        paymentMethod = paymentMethod,
-        transferReference = transferReference,
-        receiptImageUrl = paymentReceiptUrl,
-      )
-      if (manualPayErr != null) return Result.failure(IllegalArgumentException(manualPayErr))
+      require(paymentMethod == PaymentMethod.CASH_ON_DELIVERY) {
+        "طريقة الدفع المتاحة للزبون هي الدفع نقداً عند الاستلام فقط"
+      }
 
       // Authoritative pricing verification from Firestore product prices + live zone/platform config
       val verifiedSubtotal = items.sumOf { (product, qty) ->
@@ -900,9 +1002,9 @@ class HassaRepository(
         customerLat = customerLat?.takeIf { it in -90.0..90.0 },
         customerLng = customerLng?.takeIf { it in -180.0..180.0 },
         notes = notes.trim().take(400),
-        paymentMethod = paymentMethod.name,
-        transferReference = if (paymentMethod.isManualTransfer()) transferReference.trim().take(80) else "",
-        paymentReceiptUrl = if (paymentMethod.isManualTransfer()) paymentReceiptUrl.trim().take(120_000) else "",
+        paymentMethod = PaymentMethod.CASH_ON_DELIVERY.name,
+        transferReference = "",
+        paymentReceiptUrl = "",
         paymentConfirmedByAdmin = false,
         paymentConfirmedAtMs = 0L,
         couponCode = couponCode.trim().uppercase(),

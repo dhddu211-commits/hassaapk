@@ -1,4 +1,4 @@
-export const BOOTSTRAP_SUPER_ADMIN_EMAIL = 'dhddu211@gmail.com';
+export const BOOTSTRAP_SUPER_ADMIN_EMAIL = 'fiprely@gmail.com';
 
 export type StaffRole =
   | 'SUPER_ADMIN'

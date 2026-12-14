@@ -40,6 +40,8 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.DeliveryDining
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.Key
@@ -216,7 +218,10 @@ fun AdminAppRoot(
   var managingOrder by remember { mutableStateOf<HassaOrder?>(null) }
   var confirmingSubscription by remember { mutableStateOf<MerchantSubscriptionPayment?>(null) }
   var rejectingSubscription by remember { mutableStateOf<MerchantSubscriptionPayment?>(null) }
+  var deletingSubscription by remember { mutableStateOf<MerchantSubscriptionPayment?>(null) }
+  var showClearReviewedDialog by remember { mutableStateOf(false) }
   var suspendingMerchant by remember { mutableStateOf<MerchantStore?>(null) }
+  var deletingMerchantCase by remember { mutableStateOf<MerchantStore?>(null) }
   var zoomedImageSpec by remember { mutableStateOf<HassaZoomedImageSpec?>(null) }
   var merchantSearch by rememberSaveable { mutableStateOf("") }
   var merchantFilter by rememberSaveable { mutableStateOf("ALL") }
@@ -1030,6 +1035,21 @@ fun AdminAppRoot(
                             onClick = { suspendingMerchant = store },
                             modifier = Modifier.fillMaxWidth(),
                           )
+                          if (
+                            isSuperAdmin ||
+                            store.approvalStatus in listOf(ApprovalStatus.REJECTED.name, ApprovalStatus.SUSPENDED.name) ||
+                            subStatus == MerchantSubscriptionStatus.REJECTED
+                          ) {
+                            Spacer(Modifier.height(6.dp))
+                            HassaDestructiveButton(
+                              text = "حذف حالة المتجر من السجل",
+                              icon = Icons.Default.Delete,
+                              enabled = !isBusy,
+                              testTag = "delete_merchant_${store.id}",
+                              onClick = { deletingMerchantCase = store },
+                              modifier = Modifier.fillMaxWidth(),
+                            )
+                          }
                         }
                       }
                     }
@@ -1124,6 +1144,20 @@ fun AdminAppRoot(
                           label = { Text(label) },
                         )
                       }
+                    }
+                  }
+
+                  val reviewedSubs = approvedList + rejectedList
+                  if (reviewedSubs.isNotEmpty()) {
+                    item {
+                      HassaDestructiveButton(
+                        text = "حذف جميع الحالات المؤكدة والمرفوضة (${reviewedSubs.size})",
+                        icon = Icons.Default.DeleteSweep,
+                        enabled = !isBusy,
+                        testTag = "clear_reviewed_subscriptions_button",
+                        onClick = { showClearReviewedDialog = true },
+                        modifier = Modifier.fillMaxWidth(),
+                      )
                     }
                   }
 
@@ -1325,6 +1359,16 @@ fun AdminAppRoot(
                                 modifier = Modifier.weight(1f),
                               )
                             }
+                          } else if (sub.status == "APPROVED" || sub.status == "REJECTED") {
+                            Spacer(Modifier.height(10.dp))
+                            HassaDestructiveButton(
+                              text = if (sub.status == "APPROVED") "حذف الحالة المؤكدة" else "حذف الحالة المرفوضة",
+                              icon = Icons.Default.Delete,
+                              enabled = !isBusy,
+                              testTag = "delete_sub_${sub.id}",
+                              onClick = { deletingSubscription = sub },
+                              modifier = Modifier.fillMaxWidth(),
+                            )
                           }
                         }
                       }
@@ -1934,6 +1978,92 @@ fun AdminAppRoot(
       onConfirmSuspend = { reasonNote ->
         vm.approveMerchant(store.id, ApprovalStatus.SUSPENDED, null, reasonNote)
         suspendingMerchant = null
+      },
+    )
+  }
+
+  deletingSubscription?.let { sub ->
+    AlertDialog(
+      onDismissRequest = { deletingSubscription = null },
+      title = { Text("حذف حالة الاشتراك") },
+      text = {
+        Text(
+          text = "سيتم حذف حالة (${sub.storeName}) ${if (sub.status == "APPROVED") "المؤكدة" else "المرفوضة"} من سجل حالات الدفع لتجنب التراكم. لا يؤثر هذا على المتجر المعتمد حالياً.",
+          style = MaterialTheme.typography.bodyMedium,
+        )
+      },
+      confirmButton = {
+        HassaDestructiveButton(
+          text = "تأكيد الحذف",
+          icon = Icons.Default.Delete,
+          enabled = !isBusy,
+          testTag = "confirm_delete_sub_button",
+          onClick = {
+            vm.deleteMerchantSubscription(sub)
+            deletingSubscription = null
+          },
+        )
+      },
+      dismissButton = {
+        TextButton(onClick = { deletingSubscription = null }) { Text("إلغاء") }
+      },
+    )
+  }
+
+  if (showClearReviewedDialog) {
+    val allSubs = (subscriptionsState as? UiState.Success)?.data.orEmpty()
+    val reviewedSubs = allSubs.filter { it.status == "APPROVED" || it.status == "REJECTED" }
+    AlertDialog(
+      onDismissRequest = { showClearReviewedDialog = false },
+      title = { Text("تنظيف الحالات المؤكدة والمرفوضة") },
+      text = {
+        Text(
+          text = "سيتم حذف ${reviewedSubs.size} حالة (مؤكدة ومرفوضة) من قائمة الاشتراكات حتى تبقى الحالات الجديدة قيد الانتظار واضحة.",
+          style = MaterialTheme.typography.bodyMedium,
+        )
+      },
+      confirmButton = {
+        HassaDestructiveButton(
+          text = "حذف الكل (${reviewedSubs.size})",
+          icon = Icons.Default.DeleteSweep,
+          enabled = !isBusy && reviewedSubs.isNotEmpty(),
+          testTag = "confirm_clear_reviewed_subs_button",
+          onClick = {
+            vm.clearReviewedMerchantSubscriptions(reviewedSubs)
+            showClearReviewedDialog = false
+          },
+        )
+      },
+      dismissButton = {
+        TextButton(onClick = { showClearReviewedDialog = false }) { Text("إلغاء") }
+      },
+    )
+  }
+
+  deletingMerchantCase?.let { store ->
+    AlertDialog(
+      onDismissRequest = { deletingMerchantCase = null },
+      title = { Text("حذف حالة المتجر (${store.storeName})") },
+      text = {
+        Text(
+          text = "سيتم حذف سجل هذا المتجر من قائمة المتاجر نهائياً لتفادي تراكم الحالات المنتهية أو المرفوضة.",
+          style = MaterialTheme.typography.bodyMedium,
+        )
+      },
+      confirmButton = {
+        HassaDestructiveButton(
+          text = "حذف المتجر",
+          icon = Icons.Default.Delete,
+          enabled = !isBusy,
+          testTag = "confirm_delete_merchant_button",
+          onClick = {
+            vm.deleteMerchantCase(store)
+            deletingMerchantCase = null
+          },
+        )
+      },
+      dismissButton = {
+        TextButton(onClick = { deletingMerchantCase = null }) { Text("إلغاء") }
       },
     )
   }

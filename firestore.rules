@@ -21,7 +21,7 @@ service cloud.firestore {
         && 'email_verified' in request.auth.token
         && request.auth.token.email_verified == true
         && 'email' in request.auth.token
-        && request.auth.token.email == 'dhddu211@gmail.com';
+        && request.auth.token.email == 'fiprely@gmail.com';
     }
 
     function adminDocExists(uid) {
@@ -284,7 +284,12 @@ service cloud.firestore {
             && (incoming().openNow == false || (existing().approvalStatus == 'APPROVED' && existing().get('subscriptionStatus', 'UNPAID') == 'ACTIVE'))
             && incoming().diff(existing()).affectedKeys().hasOnly(['ownerName', 'storeName', 'categoryId', 'zoneId', 'address', 'phone', 'description', 'workingHours', 'logoUrl', 'openNow', 'subscriptionStatus', 'subscriptionLastRef', 'subscriptionLastReceiptUrl', 'subscriptionLastPaymentId', 'subscriptionRequestCode', 'subscriptionConfirmedByMerchant', 'subscriptionNote', 'updatedAt']))
         );
-      allow delete: if isValidId(merchantId) && isSuperAdmin();
+      allow delete: if isValidId(merchantId) && (
+        isSuperAdmin()
+        || (hasStaffRole(['SUPER_ADMIN', 'ADMIN', 'MERCHANT_MANAGER', 'FINANCE_MANAGER'])
+          && (existing().approvalStatus in ['REJECTED', 'SUSPENDED']
+            || existing().get('subscriptionStatus', 'UNPAID') == 'REJECTED'))
+      );
 
       match /products/{productId} {
         allow get: if isValidId(merchantId) && isValidId(productId) && isSignedIn()
@@ -458,13 +463,7 @@ service cloud.firestore {
         && (!('paymentConfirmedByUid' in incoming()) || incoming().paymentConfirmedByUid == '')
         && (!('paymentConfirmedAtMs' in incoming()) || incoming().paymentConfirmedAtMs == 0)
         && (!('paymentAdminNote' in incoming()) || incoming().paymentAdminNote == '')
-        && (incoming().paymentMethod != 'MASTERCARD_MANUAL'
-          || ('transferReference' in incoming()
-            && incoming().transferReference is string
-            && incoming().transferReference.size() >= 3
-            && 'paymentReceiptUrl' in incoming()
-            && incoming().paymentReceiptUrl is string
-            && incoming().paymentReceiptUrl.size() >= 10))
+        && incoming().paymentMethod == 'CASH_ON_DELIVERY'
         && incoming().keys().hasAll(['customerUid', 'customerName', 'merchantId', 'merchantName', 'merchantOwnerUid', 'zoneId', 'deliveryAddress', 'paymentMethod', 'itemsSummary', 'itemCount', 'subtotalIqd', 'deliveryFeeIqd', 'totalIqd', 'status', 'createdAt', 'updatedAt'])
         && incoming().keys().hasOnly(['customerUid', 'customerName', 'merchantId', 'merchantName', 'merchantOwnerUid', 'captainUid', 'zoneId', 'categoryId', 'deliveryAddress', 'customerLat', 'customerLng', 'notes', 'paymentMethod', 'transferReference', 'paymentReceiptUrl', 'paymentConfirmedByAdmin', 'paymentAdminNote', 'paymentConfirmedByUid', 'paymentConfirmedAtMs', 'couponCode', 'itemsSummary', 'itemCount', 'subtotalIqd', 'discountIqd', 'deliveryFeeIqd', 'commissionIqd', 'captainEarningIqd', 'totalIqd', 'dispatchOpen', 'status', 'rating', 'reviewText', 'createdAt', 'updatedAt'])
         && isValidHassaOrder(incoming());
@@ -702,7 +701,9 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && (incoming().status != 'APPROVED' || ('confirmationCode' in incoming() && incoming().confirmationCode is string && incoming().confirmationCode.size() >= 4))
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'confirmationCode', 'adminReceiptImageUrl', 'adminNote', 'reviewedByUid', 'reviewedByEmail', 'reviewedAtMs', 'updatedAt']);
-      allow delete: if false;
+      allow delete: if isValidId(paymentId)
+        && hasStaffRole(['SUPER_ADMIN', 'ADMIN', 'MERCHANT_MANAGER', 'FINANCE_MANAGER'])
+        && existing().status in ['APPROVED', 'REJECTED'];
     }
   }
 }

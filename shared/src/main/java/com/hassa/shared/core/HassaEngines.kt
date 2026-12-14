@@ -138,7 +138,7 @@ object HassaPricingEngine {
 }
 
 object HassaRbacEngine {
-  const val BOOTSTRAP_SUPER_ADMIN_EMAIL = "dhddu211@gmail.com"
+  const val BOOTSTRAP_SUPER_ADMIN_EMAIL = "fiprely@gmail.com"
 
   fun defaultPermissionsForRole(role: HassaRole): Set<HassaPermission> = when (role) {
     HassaRole.SUPER_ADMIN -> HassaPermission.entries.toSet()

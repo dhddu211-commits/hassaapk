@@ -199,7 +199,7 @@ enum class PaymentMethod(val labelAr: String, val labelEn: String) {
       entries.firstOrNull { it.name == raw } ?: CASH_ON_DELIVERY
 
     fun checkoutOptions(): List<PaymentMethod> =
-      listOf(CASH_ON_DELIVERY, MASTERCARD_MANUAL)
+      listOf(CASH_ON_DELIVERY)
   }
 }
 
@@ -237,6 +237,9 @@ fun formatAuditAction(raw: String, isAr: Boolean): String = when (raw) {
   "UPSERT_ZONE" -> if (isAr) "تحديث منطقة والتسعيرة" else "Zone Updated"
   "UPDATE_MERCHANT_STATUS" -> if (isAr) "تحديث حالة متجر" else "Store Status Updated"
   "REVIEW_MERCHANT_SUBSCRIPTION" -> if (isAr) "مراجعة اشتراك تاجر شهري" else "Merchant Subscription Reviewed"
+  "DELETE_MERCHANT_SUBSCRIPTION" -> if (isAr) "حذف حالة اشتراك متجر" else "Merchant Subscription Case Deleted"
+  "CLEAR_REVIEWED_SUBSCRIPTIONS" -> if (isAr) "حذف الحالات المؤكدة والمرفوضة للمتاجر" else "Cleared Reviewed Store Subscriptions"
+  "DELETE_MERCHANT_STORE" -> if (isAr) "حذف سجل متجر من الإدارة" else "Merchant Store Case Deleted"
   "CONFIRM_ORDER_MANUAL_PAYMENT" -> if (isAr) "تأكيد استلام الحوالة اليدوية للطلب" else "Manual Order Payment Confirmed"
   "QUOTE_CUSTOM_REQUEST" -> if (isAr) "تسعير طلب خاص" else "Custom Request Quoted"
   "UPDATE_CAPTAIN_APPROVAL" -> if (isAr) "تحديث اعتماد كابتن" else "Captain Approval Updated"

@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.ReceiptLong
@@ -1908,10 +1909,8 @@ private fun CustomerCartCheckoutSheet(
   onPlaceOrder: () -> Unit,
 ) {
   val context = LocalContext.current
-  val scope = rememberCoroutineScope()
   val colors = LocalHassaColors.current
   var couponInput by remember(cart.couponCode) { mutableStateOf(cart.couponCode) }
-  var isEncodingReceipt by remember { mutableStateOf(false) }
 
   val checkoutLocationLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.RequestMultiplePermissions(),
@@ -1921,31 +1920,13 @@ private fun CustomerCartCheckoutSheet(
     if (granted) onDetectLocation()
   }
 
-  val orderReceiptPickerLauncher = rememberLauncherForActivityResult(
-    contract = ActivityResultContracts.PickVisualMedia(),
-  ) { uri ->
-    if (uri != null) {
-      isEncodingReceipt = true
-      scope.launch {
-        val encoded = HassaImageEncoder.encodeUriToDataUri(context, uri)
-        if (!encoded.isNullOrBlank()) {
-          onUpdateFields(null, null, null, null, encoded)
-        }
-        isEncodingReceipt = false
-      }
-    }
-  }
-
   LaunchedEffect(Unit) {
     if (cart.deliveryLat == null && HassaLocationHelper.hasLocationPermission(context)) {
       onDetectLocation()
     }
   }
 
-  val canSubmitOrder = !isSubmitting && !isEncodingReceipt && (
-    !cart.paymentMethod.isManualTransfer() ||
-      (cart.transferReference.trim().length >= 3 && cart.paymentReceiptDataUri.isNotBlank())
-    )
+  val canSubmitOrder = !isSubmitting
 
   Column(
     modifier = Modifier
@@ -2084,67 +2065,35 @@ private fun CustomerCartCheckoutSheet(
         label = "تعليمات للكابتن أو المتجر",
       )
 
-      Text(
-        text = if (isAr) "طريقة الدفع (يدوي بالكامل بدون بوابة إلكترونية)" else "Payment Method (100% Manual — No Online Gateway)",
-        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-      )
-      LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(PaymentMethod.checkoutOptions(), key = { it.name }) { method ->
-          FilterChip(
-            selected = cart.paymentMethod == method,
-            onClick = { onUpdateFields(null, null, method, null, null) },
-            label = { Text(if (isAr) method.labelAr else method.labelEn) },
+      Surface(
+        color = colors.surfaceVariant,
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth().testTag("checkout_cod_only_card"),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth().padding(HassaSpacing.md),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          Icon(
+            imageVector = Icons.Default.Payments,
+            contentDescription = null,
+            tint = colors.success,
           )
-        }
-      }
-
-      if (cart.paymentMethod.isManualTransfer()) {
-        HassaMasterCardTransferCard(
-          isAr = isAr,
-          amountIqd = pricing.totalIqd,
-          title = if (isAr) "التحويل اليدوي على بطاقة الماستركارد" else "Manual MasterCard Transfer",
-          subtitle = if (isAr) {
-            "حوّل الإجمالي يدوياً إلى البطاقة أدناه (بدون بوابة دفع مباشر)، ثم أدخل رقم الإشعار وارفع صورة دليل الوصل لتراها الإدارة وتؤكدها."
-          } else {
-            "Transfer manually to the card below (no direct gateway), then enter reference and upload receipt proof for Admin."
-          },
-        )
-        HassaTextField(
-          value = cart.transferReference,
-          onValueChange = { onUpdateFields(null, null, null, it, null) },
-          label = if (isAr) "رقم إشعار / مرجع التحويل اليدوي *" else "Manual Transfer Reference *",
-          placeholder = if (isAr) "مثال: 7845123 أو MC-92277" else "e.g. 7845123",
-          testTag = "checkout_transfer_ref_input",
-        )
-        HassaReceiptPreviewTile(
-          imageSource = cart.paymentReceiptDataUri,
-          title = if (isAr) "صورة دليل الوصل المرفقة للإدارة *" else "Uploaded Receipt Proof *",
-          emptyHint = if (isAr) "مطلوب إرفاق صورة الوصل ليتمكن فريق الإدارة من التحقق وتأكيد الدفع" else "Required: attach receipt image for Admin verification",
-          isAr = isAr,
-          testTag = "checkout_receipt_preview_tile",
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          HassaSecondaryButton(
-            text = when {
-              isEncodingReceipt -> if (isAr) "جاري تجهيز الصورة..." else "Processing..."
-              cart.paymentReceiptDataUri.isNotBlank() -> if (isAr) "تغيير صورة الوصل ✓" else "Change Receipt ✓"
-              else -> if (isAr) "رفع صورة دليل الوصل *" else "Upload Receipt Proof *"
-            },
-            icon = Icons.Default.PhotoLibrary,
-            enabled = !isEncodingReceipt && !isSubmitting,
-            testTag = "checkout_pick_receipt_button",
-            modifier = Modifier.weight(1f),
-            onClick = {
-              orderReceiptPickerLauncher.launch(
-                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-              )
-            },
-          )
-          if (cart.paymentReceiptDataUri.isNotBlank()) {
-            HassaDestructiveButton(
-              text = if (isAr) "حذف" else "Remove",
-              icon = Icons.Default.Close,
-              onClick = { onUpdateFields(null, null, null, null, "") },
+          Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+              text = if (isAr) "طريقة الدفع: الدفع نقداً عند الاستلام فقط" else "Payment Method: Cash on Delivery Only",
+              style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+              color = colors.textPrimary,
+            )
+            Text(
+              text = if (isAr) {
+                "يُدفع كامل مبلغ الطلب للكابتن نقداً عند وصول الطلب."
+              } else {
+                "Pay the full order total in cash to the captain upon delivery."
+              },
+              style = MaterialTheme.typography.bodySmall,
+              color = colors.textSecondary,
             )
           }
         }
@@ -2161,11 +2110,7 @@ private fun CustomerCartCheckoutSheet(
         }
       }
       HassaPrimaryButton(
-        text = if (cart.paymentMethod.isManualTransfer()) {
-          if (isAr) "إرسال الطلب وصورة الوصل للإدارة" else "Submit Order & Receipt Proof"
-        } else {
-          if (isAr) "تأكيد الطلب الآن" else "Place Order Now"
-        },
+        text = if (isAr) "تأكيد الطلب (الدفع نقداً عند الاستلام)" else "Place Order (Cash on Delivery)",
         loading = isSubmitting,
         enabled = canSubmitOrder,
         modifier = Modifier.fillMaxWidth(),

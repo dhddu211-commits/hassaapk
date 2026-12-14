@@ -309,9 +309,9 @@ class CustomerViewModel(
       it.copy(
         deliveryAddress = address ?: it.deliveryAddress,
         notes = notes ?: it.notes,
-        paymentMethod = paymentMethod ?: it.paymentMethod,
-        transferReference = transferReference ?: it.transferReference,
-        paymentReceiptDataUri = paymentReceiptDataUri ?: it.paymentReceiptDataUri,
+        paymentMethod = PaymentMethod.CASH_ON_DELIVERY,
+        transferReference = "",
+        paymentReceiptDataUri = "",
       )
     }
   }
@@ -450,7 +450,7 @@ class CustomerViewModel(
         items = c.items.map { it.product to it.quantity },
         zone = zone,
         deliveryAddress = address,
-        paymentMethod = c.paymentMethod,
+        paymentMethod = PaymentMethod.CASH_ON_DELIVERY,
         couponCode = c.couponCode,
         couponDiscountPercent = c.couponPercent,
         notes = c.notes,
@@ -460,8 +460,8 @@ class CustomerViewModel(
         commissionPercentOverride = merchant.commissionPercent.takeIf { it > 0.0 } ?: platform?.defaultCommissionPercent,
         captainSharePercentOverride = platform?.captainSharePercent,
         customerDisplayNameOverride = profileName,
-        transferReference = c.transferReference,
-        paymentReceiptUrl = c.paymentReceiptDataUri,
+        transferReference = "",
+        paymentReceiptUrl = "",
       )
       _isSubmitting.value = false
       result.onSuccess {
@@ -470,11 +470,7 @@ class CustomerViewModel(
           deliveryLat = finalLat,
           deliveryLng = finalLng,
         )
-        _actionMessage.value = if (c.paymentMethod.isManualTransfer()) {
-          "تم إرسال الطلب وصورة وصل التحويل اليدوي للإدارة للمراجعة والتأكيد"
-        } else {
-          "تم إرسال طلبك بنجاح! يمكنك متابعة الكابتن على الخريطة"
-        }
+        _actionMessage.value = "تم إرسال طلبك بنجاح (الدفع نقداً عند الاستلام)! يمكنك متابعة الكابتن على الخريطة"
         onSuccess()
       }.onFailure { err ->
         _actionMessage.value = err.unwrapFirestoreMessage("تعذر إتمام الطلب")

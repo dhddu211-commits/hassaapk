@@ -14,7 +14,7 @@ const MERCHANT_UID = "merchant_owner_1";
 const CAPTAIN_UID = "captain_driver_1";
 const SUPER_ADMIN_UID = "super_admin_1";
 const OPS_ADMIN_UID = "ops_manager_1";
-const SUPER_ADMIN_EMAIL = "dhddu211@gmail.com";
+const SUPER_ADMIN_EMAIL = "fiprely@gmail.com";
 
 const [emulatorHost, emulatorPortStr] = (process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085").split(":");
 const emulatorPort = parseInt(emulatorPortStr, 10);
@@ -750,6 +750,14 @@ test("Merchant mandatory monthly subscription (10,000 IQD on MasterCard 92277511
   // Other customer cannot read merchant_subscriptions
   await assertFails(aliceDb.collection("merchant_subscriptions").doc("pay_1").get());
 
+  // Pending subscription CANNOT be deleted before review (not even by Super Admin)
+  await assertFails(
+    superAdminDb.collection("merchant_subscriptions").doc("pay_1").delete()
+  );
+  await assertFails(
+    merchantDb.collection("merchant_subscriptions").doc("pay_1").delete()
+  );
+
   // Admin CANNOT approve payment without a valid confirmationCode (>= 4 chars)
   await assertFails(
     superAdminDb.collection("merchant_subscriptions").doc("pay_1").update({
@@ -771,7 +779,7 @@ test("Merchant mandatory monthly subscription (10,000 IQD on MasterCard 92277511
       adminReceiptImageUrl: "data:image/jpeg;base64,adminproof",
       adminNote: "تم التحقق من وصل 10,000 د.ع",
       reviewedByUid: SUPER_ADMIN_UID,
-      reviewedByEmail: "owner@hassa.iq",
+      reviewedByEmail: SUPER_ADMIN_EMAIL,
       reviewedAtMs: verifiedAt,
       updatedAt: pastTs(700),
     })
@@ -805,9 +813,53 @@ test("Merchant mandatory monthly subscription (10,000 IQD on MasterCard 92277511
       updatedAt: pastTs(500),
     })
   );
+
+  // Non-staff CANNOT delete approved subscription; Super Admin CAN delete confirmed/rejected cases
+  await assertFails(
+    merchantDb.collection("merchant_subscriptions").doc("pay_1").delete()
+  );
+  await assertFails(
+    aliceDb.collection("merchant_subscriptions").doc("pay_1").delete()
+  );
+  await assertSucceeds(
+    superAdminDb.collection("merchant_subscriptions").doc("pay_1").delete()
+  );
+
+  // Submit a second subscription, reject it, and verify Super Admin can delete the REJECTED case
+  await assertSucceeds(
+    merchantDb.collection("merchant_subscriptions").doc("pay_2").set({
+      merchantId: "merch_sub_1",
+      ownerUid: MERCHANT_UID,
+      storeName: "أفران القيارة",
+      ownerName: "أبو كرم",
+      amountIqd: 10000,
+      targetCardNumber: "9227751154",
+      targetCardHolder: "ALI HASAN ABD",
+      senderName: "أبو كرم",
+      transferReference: "MC-000111",
+      paymentCode: "PAY-445566",
+      billingMonthLabel: "2026-12",
+      status: "PENDING_VERIFICATION",
+      createdAt: pastTs(),
+      updatedAt: pastTs(),
+    })
+  );
+  await assertSucceeds(
+    superAdminDb.collection("merchant_subscriptions").doc("pay_2").update({
+      status: "REJECTED",
+      adminNote: "وصل غير واضح",
+      reviewedByUid: SUPER_ADMIN_UID,
+      reviewedByEmail: SUPER_ADMIN_EMAIL,
+      reviewedAtMs: Date.now(),
+      updatedAt: pastTs(200),
+    })
+  );
+  await assertSucceeds(
+    superAdminDb.collection("merchant_subscriptions").doc("pay_2").delete()
+  );
 });
 
-test("Manual MasterCard order requires receipt proof and only Admin can confirm payment", async () => {
+test("Customer orders are restricted to CASH_ON_DELIVERY only", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const merchantDb = testEnv.authenticatedContext(MERCHANT_UID).firestore();
   const superAdminDb = testEnv.authenticatedContext(SUPER_ADMIN_UID, {
@@ -816,7 +868,7 @@ test("Manual MasterCard order requires receipt proof and only Admin can confirm 
   }).firestore();
 
   await assertSucceeds(
-    merchantDb.collection("merchants").doc("merch_manual_ord").set({
+    merchantDb.collection("merchants").doc("merch_cod_ord").set({
       ownerUid: MERCHANT_UID,
       ownerName: "أبو زيد",
       storeName: "مطعم القيارة",
@@ -831,28 +883,26 @@ test("Manual MasterCard order requires receipt proof and only Admin can confirm 
     })
   );
   await assertSucceeds(
-    superAdminDb.collection("merchants").doc("merch_manual_ord").update({
+    superAdminDb.collection("merchants").doc("merch_cod_ord").update({
       approvalStatus: "APPROVED",
       openNow: true,
       updatedAt: pastTs(1000),
     })
   );
 
-  const validReceipt = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/";
-
-  // Reject MASTERCARD_MANUAL without receipt image proof
+  // Reject MASTERCARD_MANUAL and other non-COD payment methods for customer orders
   await assertFails(
-    aliceDb.collection("orders").doc("ord_manual_no_img").set({
+    aliceDb.collection("orders").doc("ord_card_rejected").set({
       customerUid: ALICE_UID,
       customerName: "علي نينوى",
-      merchantId: "merch_manual_ord",
+      merchantId: "merch_cod_ord",
       merchantName: "مطعم القيارة",
       merchantOwnerUid: MERCHANT_UID,
       zoneId: "qayyarah",
       deliveryAddress: "القيارة",
       paymentMethod: "MASTERCARD_MANUAL",
       transferReference: "MC-102030",
-      paymentReceiptUrl: "",
+      paymentReceiptUrl: "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/",
       itemsSummary: "كباب × 2",
       itemCount: 2,
       subtotalIqd: 16000,
@@ -864,20 +914,16 @@ test("Manual MasterCard order requires receipt proof and only Admin can confirm 
     })
   );
 
-  // Reject forged paymentConfirmedByAdmin=true on create
   await assertFails(
-    aliceDb.collection("orders").doc("ord_manual_forged").set({
+    aliceDb.collection("orders").doc("ord_wallet_rejected").set({
       customerUid: ALICE_UID,
       customerName: "علي نينوى",
-      merchantId: "merch_manual_ord",
+      merchantId: "merch_cod_ord",
       merchantName: "مطعم القيارة",
       merchantOwnerUid: MERCHANT_UID,
       zoneId: "qayyarah",
       deliveryAddress: "القيارة",
-      paymentMethod: "MASTERCARD_MANUAL",
-      transferReference: "MC-102030",
-      paymentReceiptUrl: validReceipt,
-      paymentConfirmedByAdmin: true,
+      paymentMethod: "WALLET",
       itemsSummary: "كباب × 2",
       itemCount: 2,
       subtotalIqd: 16000,
@@ -889,23 +935,17 @@ test("Manual MasterCard order requires receipt proof and only Admin can confirm 
     })
   );
 
-  // Valid manual order with transfer reference + receipt proof
+  // Valid Cash on Delivery order succeeds
   await assertSucceeds(
-    aliceDb.collection("orders").doc("ord_manual_ok").set({
+    aliceDb.collection("orders").doc("ord_cod_ok").set({
       customerUid: ALICE_UID,
       customerName: "علي نينوى",
-      merchantId: "merch_manual_ord",
+      merchantId: "merch_cod_ord",
       merchantName: "مطعم القيارة",
       merchantOwnerUid: MERCHANT_UID,
       zoneId: "qayyarah",
       deliveryAddress: "القيارة",
-      paymentMethod: "MASTERCARD_MANUAL",
-      transferReference: "MC-102030",
-      paymentReceiptUrl: validReceipt,
-      paymentConfirmedByAdmin: false,
-      paymentAdminNote: "",
-      paymentConfirmedByUid: "",
-      paymentConfirmedAtMs: 0,
+      paymentMethod: "CASH_ON_DELIVERY",
       itemsSummary: "كباب × 2",
       itemCount: 2,
       subtotalIqd: 16000,
@@ -914,31 +954,6 @@ test("Manual MasterCard order requires receipt proof and only Admin can confirm 
       status: "CREATED",
       createdAt: pastTs(),
       updatedAt: pastTs(),
-    })
-  );
-
-  // Neither customer nor merchant can self-confirm manual payment
-  await assertFails(
-    aliceDb.collection("orders").doc("ord_manual_ok").update({
-      paymentConfirmedByAdmin: true,
-      updatedAt: pastTs(500),
-    })
-  );
-  await assertFails(
-    merchantDb.collection("orders").doc("ord_manual_ok").update({
-      paymentConfirmedByAdmin: true,
-      updatedAt: pastTs(500),
-    })
-  );
-
-  // Admin verifies receipt and confirms manual transfer
-  await assertSucceeds(
-    superAdminDb.collection("orders").doc("ord_manual_ok").update({
-      paymentConfirmedByAdmin: true,
-      paymentAdminNote: "تمت مطابقة وصل الماستركارد يدوياً",
-      paymentConfirmedByUid: SUPER_ADMIN_UID,
-      paymentConfirmedAtMs: Date.now(),
-      updatedAt: pastTs(300),
     })
   );
 });

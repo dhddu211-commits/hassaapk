@@ -41,6 +41,7 @@ class HassaEcosystemTest {
 
   @Test
   fun rbacGrantsBootstrapSuperAdminAllPermissionsAndIsolatesRoles() {
+    assertEquals("fiprely@gmail.com", HassaRbacEngine.BOOTSTRAP_SUPER_ADMIN_EMAIL)
     assertTrue(
       HassaRbacEngine.hasPermission(
         member = null,
@@ -215,10 +216,7 @@ class HassaEcosystemTest {
   fun manualCardPaymentAndCustomerReceiptVerificationWorkEndToEnd() {
     val checkoutMethods = com.hassa.shared.core.PaymentMethod.checkoutOptions()
     assertEquals(
-      listOf(
-        com.hassa.shared.core.PaymentMethod.CASH_ON_DELIVERY,
-        com.hassa.shared.core.PaymentMethod.MASTERCARD_MANUAL,
-      ),
+      listOf(com.hassa.shared.core.PaymentMethod.CASH_ON_DELIVERY),
       checkoutMethods,
     )
     assertFalse(com.hassa.shared.core.PaymentMethod.CASH_ON_DELIVERY.isManualTransfer())

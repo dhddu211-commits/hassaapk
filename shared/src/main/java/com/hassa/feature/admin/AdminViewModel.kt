@@ -229,6 +229,36 @@ class AdminViewModel(
     }
   }
 
+  fun deleteMerchantSubscription(sub: MerchantSubscriptionPayment) {
+    runAction("تم حذف حالة الاشتراك (${sub.storeName}) من السجل") {
+      repository.deleteMerchantSubscriptionPayment(
+        paymentId = sub.id,
+        storeName = sub.storeName,
+        status = sub.status,
+      )
+    }
+  }
+
+  fun clearReviewedMerchantSubscriptions(subs: List<MerchantSubscriptionPayment>) {
+    val reviewedCount = subs.count { it.status == "APPROVED" || it.status == "REJECTED" }
+    if (reviewedCount == 0) {
+      _actionMessage.value = "لا توجد حالات مؤكدة أو مرفوضة للحذف"
+      return
+    }
+    runAction("تم تنظيف وحذف $reviewedCount حالة مؤكدة/مرفوضة") {
+      repository.clearReviewedMerchantSubscriptions(subs).map { Unit }
+    }
+  }
+
+  fun deleteMerchantCase(store: MerchantStore) {
+    runAction("تم حذف سجل متجر (${store.storeName}) من لوحة الإدارة") {
+      repository.deleteMerchantStoreCase(
+        merchantId = store.id,
+        storeName = store.storeName,
+      )
+    }
+  }
+
   fun approveCaptain(captainUid: String, status: ApprovalStatus, vehicleApproved: Boolean) {
     runAction("تم تحديث حالة الكابتن والمركبة (${status.labelAr})") {
       repository.updateCaptainApproval(captainUid, status, vehicleApproved)

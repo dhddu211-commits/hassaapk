@@ -383,12 +383,13 @@ class HassaNavigationVerificationTest {
 
   @Test
   fun manualCardTransferAndCustomerReceiptUploadAreWiredAcrossAllApps() {
+    assertEquals("fiprely@gmail.com", com.hassa.shared.core.HassaRbacEngine.BOOTSTRAP_SUPER_ADMIN_EMAIL)
+
     val customerText = readFeatureFile("shared/src/main/java/com/hassa/feature/customer/CustomerScreens.kt")
     assertTrue(customerText.contains("CustomerStoreActivationSheet"))
     assertTrue(customerText.contains("open_customer_store_activation_button"))
-    assertTrue(customerText.contains("checkout_pick_receipt_button"))
-    assertTrue(customerText.contains("HassaMasterCardTransferCard"))
-    assertTrue(customerText.contains("PaymentMethod.checkoutOptions()"))
+    assertTrue(customerText.contains("checkout_cod_only_card"))
+    assertFalse(customerText.contains("checkout_pick_receipt_button"))
 
     val merchantText = readFeatureFile("shared/src/main/java/com/hassa/feature/merchant/MerchantScreens.kt")
     assertTrue(merchantText.contains("pick_onboarding_receipt_button"))
@@ -400,7 +401,9 @@ class HassaNavigationVerificationTest {
 
     val adminText = readFeatureFile("shared/src/main/java/com/hassa/feature/admin/AdminScreens.kt")
     assertTrue(adminText.contains("confirmOrderManualPayment"))
-    assertTrue(adminText.contains("paymentReceiptUrl"))
+    assertTrue(adminText.contains("delete_sub_\${sub.id}"))
+    assertTrue(adminText.contains("clear_reviewed_subscriptions_button"))
+    assertTrue(adminText.contains("delete_merchant_\${store.id}"))
 
     val superAdminText = readFeatureFile("shared/src/main/java/com/hassa/feature/admin/SuperAdminComponents.kt")
     assertTrue(superAdminText.contains("confirm_order_manual_payment_button"))
